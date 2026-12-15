@@ -1,4 +1,4 @@
-# StruturaOS
+﻿# StruturaOS
 
 A tiny, native **macOS-style shell for Windows 10/11**: a top menu bar, a glass Dock and Spotlight.
 Written as a single C# file and compiled with the compiler that ships with Windows (no SDK, no injection, no drivers).
@@ -58,6 +58,10 @@ Opening `StruturaOS.exe` again turns a paused StruturaOS back on. Errors are log
 ## Settings
 
 `%APPDATA%\StruturaOS\config.txt` and `dock.txt` (one pinned item per line: `Name|Path|Arguments|Match`).
+
+## Updates
+
+The app checks GitHub releases about once a day and shows it in the settings window (Overview -> Version). Press the button to open the release page and download the new .exe; the app never downloads or replaces files by itself.
 
 ## Notes
 

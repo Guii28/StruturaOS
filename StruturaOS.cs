@@ -1544,6 +1544,43 @@ namespace StruturaOS
         }
     }
 
+    // ------------------------------------------------------------------ updates straight from GitHub releases
+    static class Updater
+    {
+        public const string Ver = "0.1.1"; const string Repo = "Guii28/StruturaOS";
+        public static string Latest = "", Url = "", Sha = "", Msg = ""; public static bool Available, Busy;
+        static string Stamp { get { return System.IO.Path.Combine(Cfg.Dir, "update-check.txt"); } }
+        public static bool DueToday() { try { return !File.Exists(Stamp) || (DateTime.Now - File.GetLastWriteTime(Stamp)).TotalHours > 24; } catch { return true; } }
+        public static void Check(Action done)
+        {
+            if (Busy) return; Busy = true; Msg = "Checking…";
+            Thread t = new Thread(delegate ()
+            {
+                try
+                {
+                    System.Net.ServicePointManager.SecurityProtocol = (System.Net.SecurityProtocolType)3072; // TLS 1.2
+                    System.Net.HttpWebRequest r = (System.Net.HttpWebRequest)System.Net.WebRequest.Create("https://api.github.com/repos/" + Repo + "/releases/latest"); r.UserAgent = "StruturaOS-updater"; r.Timeout = 10000;
+                    string txt; using (System.Net.WebResponse w = r.GetResponse()) using (StreamReader sr = new StreamReader(w.GetResponseStream())) txt = sr.ReadToEnd();
+                    System.Text.RegularExpressions.Match tag = System.Text.RegularExpressions.Regex.Match(txt, "\"tag_name\"\\s*:\\s*\"v?([0-9.]+)\"");
+                    System.Text.RegularExpressions.Match a = System.Text.RegularExpressions.Regex.Match(txt, "\"name\"\\s*:\\s*\"StruturaOS\\.exe\".*?(?:\"digest\"\\s*:\\s*\"sha256:([0-9a-fA-F]+)\".*?)?\"browser_download_url\"\\s*:\\s*\"([^\"]+)\"", System.Text.RegularExpressions.RegexOptions.Singleline);
+                    if (!tag.Success || !a.Success) throw new Exception("no release asset");
+                    Latest = tag.Groups[1].Value; Sha = a.Groups[1].Value; Url = a.Groups[2].Value; Available = new Version(Latest) > new Version(Ver);
+                    Msg = Available ? "Version " + Latest + " is available" : "You have the latest version"; try { File.WriteAllText(Stamp, Latest); } catch { }
+                }
+                catch (Exception ex) { Msg = "Could not reach GitHub"; Program.LogError("update check " + ex.Message); }
+                Busy = false; if (done != null) Application.Current.Dispatcher.BeginInvoke(done);
+            }); t.IsBackground = true; t.Start();
+        }
+        // Updates are never downloaded or run by the app itself: it only opens the release page, you download and replace the exe.
+        public static void Install(Action fail)
+        {
+            try { if (Url.Length == 0 || !Url.StartsWith("https://github.com/" + Repo + "/", StringComparison.OrdinalIgnoreCase)) throw new Exception("unexpected url"); Process.Start(new ProcessStartInfo("https://github.com/" + Repo + "/releases/latest") { UseShellExecute = true }); Msg = "Opened the download page"; }
+            catch (Exception ex) { Msg = "Could not open the download page"; Program.LogError("update " + ex.Message); }
+            if (fail != null) fail();
+        }
+        public static void Cleanup() { }
+    }
+
     // ------------------------------------------------------------------ the app window (own chrome, sidebar), shows up under "Apps" in Task Manager
     class AppWin : Window
     {
@@ -1579,6 +1616,10 @@ namespace StruturaOS
             StackPanel tiles = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 14) };
             tiles.Children.Add(Tile("Memory", delegate { return (int)(Process.GetCurrentProcess().WorkingSet64 / 1048576) + " MB"; })); tiles.Children.Add(Tile("Running for", delegate { TimeSpan d = DateTime.Now - started; return d.TotalHours >= 1 ? (int)d.TotalHours + "h " + d.Minutes + "m" : d.Minutes + "m " + d.Seconds + "s"; })); tiles.Children.Add(Tile("State", delegate { return Sh.Disabled ? "Paused" : "Active"; }));
             sp.Children.Add(tiles);
+            Border ub = Chip("Check for updates", delegate { }, false); TextBlock ut = (TextBlock)ub.Child;
+            ub.MouseLeftButtonUp += delegate { if (Updater.Busy) return; if (Updater.Available) { ut.Text = "Opening\u2026"; Updater.Install(delegate { Go(0); }); } else Updater.Check(delegate { Go(0); }); };
+            syncs.Add(delegate { ut.Text = Updater.Available ? "Download v" + Updater.Latest : "Check for updates"; });
+            sp.Children.Add(Group(Row("Version " + Updater.Ver, Updater.Msg.Length > 0 ? Updater.Msg : "Updates come from GitHub releases", ub, true)));
             StackPanel btns = new StackPanel { Orientation = Orientation.Horizontal }; btns.Children.Add(Chip("Spotlight  Alt+Space", delegate { Sh.Spot.Toggle(); }, false)); btns.Children.Add(Chip("Running apps", delegate { BgPanel.Toggle(); }, false)); sp.Children.Add(btns);
             return sp;
         }
@@ -1626,7 +1667,7 @@ namespace StruturaOS
             for (int i = 0; i < names.Length; i++) { int k = i; Border n = new Border { Child = T(names[i], 13.5, fg, FontWeights.Medium), Padding = new Thickness(10, 7, 10, 7), CornerRadius = new CornerRadius(8), Margin = new Thickness(0, 0, 0, 2), Cursor = Cursors.Hand }; n.MouseLeftButtonUp += delegate { Go(k); }; nav.Add(n); ss.Children.Add(n); }
             sb.Child = ss; Grid.SetColumn(sb, 0); root.Children.Add(sb);
             page = new ContentControl { Margin = new Thickness(26, 24, 22, 18) }; Grid.SetColumn(page, 1); root.Children.Add(page);
-            Content = root; MouseLeftButtonDown += delegate (object s, MouseButtonEventArgs e) { if (e.GetPosition(this).Y < 44 || e.GetPosition(this).X < 176) { try { DragMove(); } catch { } } };
+            Content = root; MouseLeftButtonDown += delegate (object s, MouseButtonEventArgs e) { DependencyObject d = e.OriginalSource as DependencyObject; while (d != null) { FrameworkElement fe = d as FrameworkElement; if (fe != null && fe.Cursor == Cursors.Hand) return; d = (d is Visual) ? VisualTreeHelper.GetParent(d) : null; } if (e.GetPosition(this).Y < 44 || e.GetPosition(this).X < 176) { try { DragMove(); } catch { } } };
             Closing += delegate (object s, System.ComponentModel.CancelEventArgs e) { e.Cancel = true; Hide(); Program.TrimSoon(); };
             tick = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) }; tick.Tick += delegate { Sync(); }; IsVisibleChanged += delegate { if (IsVisible) tick.Start(); else tick.Stop(); };
             Go(0);
@@ -1756,6 +1797,8 @@ namespace StruturaOS
             EventWaitHandle turnOn = new EventWaitHandle(false, EventResetMode.AutoReset, "StruturaOS.TurnOn");
             try { System.Runtime.ProfileOptimization.SetProfileRoot(Cfg.Dir); System.Runtime.ProfileOptimization.StartProfile("startup.prof"); } catch { }
             Application app = new Application(); app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
+            Updater.Cleanup();
+            DispatcherTimer upT = new DispatcherTimer { Interval = TimeSpan.FromSeconds(45) }; upT.Tick += delegate { upT.Stop(); if (Updater.DueToday()) Updater.Check(delegate { if (Updater.Available && AppWin.Cur != null) AppWin.Cur.Sync(); }); }; upT.Start();
             if (!args.Contains("--autostart") && !Sh.Snapshot) app.Dispatcher.BeginInvoke(new Action(delegate { AppWin.ShowIt(); }), DispatcherPriority.ApplicationIdle);
             app.DispatcherUnhandledException += delegate (object s, DispatcherUnhandledExceptionEventArgs e) { LogError(e.Exception.ToString()); e.Handled = true; };
             AppDomain.CurrentDomain.ProcessExit += delegate { if (!Sh.Snapshot) Taskbar.Restore(); };
