@@ -6,6 +6,25 @@ Idle cost: a few MB of RAM and ~0% CPU.
 
 Created by Guilherme. MIT licensed.
 
+<p align="center"><img src="docs/dock.png" alt="Dock" width="520"></p>
+
+| Control panel | App window |
+| --- | --- |
+| <img src="docs/control-panel.png" width="300"> | <img src="docs/app-overview.png" width="440"> |
+
+## Tiny on purpose
+
+Measured on Windows 11 with the Dock, top bar and Spotlight running:
+
+| | |
+| --- | --- |
+| Executable | ~143 KB (a single C# file, no runtime to install) |
+| RAM at idle | **~4 MB** working set (it trims itself after every burst of activity) |
+| RAM with the settings window open | ~23-29 MB |
+| CPU at idle | **~0%** (nothing runs on a timer while you are not touching it) |
+
+How it stays small: the Dock is one transparent window with pre-rendered icon bitmaps scaled by transforms, animation frames are only requested while something is moving, window changes arrive through Windows events instead of polling, icons are cached, and the working set is trimmed after activity. There are no background services, no injection and no drivers.
+
 ## Features
 
 - **Top bar:** logo menu, active app menu (Hide / Zoom / Close / Quit), window list, battery, clock, running/background apps panel.
@@ -39,3 +58,7 @@ Opening `StruturaOS.exe` again turns a paused StruturaOS back on. Errors are log
 ## Settings
 
 `%APPDATA%\StruturaOS\config.txt` and `dock.txt` (one pinned item per line: `Name|Path|Arguments|Match`).
+
+## Notes
+
+StruturaOS hides the Windows taskbar while it runs and restores it when you quit. The executable is not code-signed, so Windows SmartScreen may warn the first time you run it.
