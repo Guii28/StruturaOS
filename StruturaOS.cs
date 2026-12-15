@@ -271,6 +271,33 @@ namespace StruturaOS
             catch { }
             if (aumidCache.Count > 400) aumidCache.Clear(); aumidCache[h.ToInt64()] = r; return r;
         }
+        // the logo a Store package declares in its manifest (Square44x44Logo): the real app logo, not the generic exe icon
+        static BitmapSource PackageLogo(string exe)
+        {
+            try
+            {
+                System.Text.RegularExpressions.Match m = System.Text.RegularExpressions.Regex.Match(exe, @"(?i)^(.*\\WindowsApps\\[^\\]+)\\");
+                if (!m.Success) return null; string dir = m.Groups[1].Value, mf = System.IO.Path.Combine(dir, "AppxManifest.xml"); if (!File.Exists(mf)) return null;
+                System.Text.RegularExpressions.Match lg = System.Text.RegularExpressions.Regex.Match(File.ReadAllText(mf), "Square44x44Logo=\"([^\"]+)\""); if (!lg.Success) return null;
+                string rel = lg.Groups[1].Value.Replace('/', '\\'), folder = System.IO.Path.Combine(dir, System.IO.Path.GetDirectoryName(rel) ?? ""), bn = System.IO.Path.GetFileNameWithoutExtension(rel);
+                if (!Directory.Exists(folder)) return null; string[] files = Directory.GetFiles(folder, bn + "*.png"); if (files.Length == 0) return null;
+                string[] pref = { "targetsize-256", "targetsize-128", "scale-400", "targetsize-96", "scale-200", "targetsize-64", "targetsize-48", "scale-100" }; string best = null;
+                foreach (string k in pref) { foreach (string f in files) { string n = System.IO.Path.GetFileName(f).ToLower(); if (n.Contains(k) && !n.Contains("altform")) { best = f; break; } } if (best != null) break; }
+                if (best == null) best = files[0];
+                BitmapImage b = new BitmapImage(); b.BeginInit(); b.CacheOption = BitmapCacheOption.OnLoad; b.UriSource = new Uri(best); b.EndInit(); b.Freeze(); return b;
+            }
+            catch { return null; }
+        }
+        // when a Store app is pinned by id, keep its real logo as a custom icon so the pin looks right even when it is not running
+        public static void SaveLogo(string name, string exe)
+        {
+            try
+            {
+                BitmapSource b = PackageLogo(exe); if (b == null) return; string d = System.IO.Path.Combine(Cfg.Dir, "icons"); Directory.CreateDirectory(d);
+                PngBitmapEncoder enc = new PngBitmapEncoder(); enc.Frames.Add(BitmapFrame.Create(b)); using (FileStream fs = File.Create(System.IO.Path.Combine(d, name + ".png"))) enc.Save(fs);
+            }
+            catch { }
+        }
         // icon for a running app: custom/builtin first, then the real logo (Store apps via their AppUserModelID), then the exe icon, then the window icon
         public static ImageSource ForApp(string name, string exe, IntPtr h)
         {
@@ -280,7 +307,7 @@ namespace StruturaOS
             if (s == null)
             {
                 BitmapSource b = null; bool store = exe.IndexOf("\\WindowsApps\\", StringComparison.OrdinalIgnoreCase) >= 0 || exe.Length == 0;
-                if (store) { string a = Aumid(h); if (a.Length > 0) b = Shell("shell:AppsFolder\\" + a); }
+                if (store && exe.Length > 0) b = PackageLogo(exe); if (b == null && store) { string a = Aumid(h); if (a.Length > 0) b = Shell("shell:AppsFolder\\" + a); }
                 if (b == null && exe.Length > 0) b = Shell(exe);
                 if (b == null) b = FromWindow(h);
                 s = Plate(b, name);
@@ -591,7 +618,7 @@ namespace StruturaOS
             else if (e.Path.Length > 0) { Dock.Bounce(e); Run(e.Path, e.Args); }
         }
         public static void Quit(Entry e) { foreach (WinInfo w in e.Wins) N.PostMessage(w.H, 0x10, IntPtr.Zero, IntPtr.Zero); }
-        public static void PinEntry(Entry e) { string aum = e.Wins.Count > 0 ? Icons.Aumid(e.Wins[0].H) : ""; if (aum.Length > 0 && (e.Path.Length == 0 || e.Path.IndexOf("\\WindowsApps\\", StringComparison.OrdinalIgnoreCase) >= 0)) { Pin sp = new Pin(); sp.Name = e.Name; sp.Path = "shell:AppsFolder\\" + aum; sp.Match = "aumid:" + aum; if (!Cfg.Pins.Any(delegate (Pin q) { return q.Path == sp.Path; })) { Cfg.Pins.Add(sp); Cfg.SavePins(); Dock.Refresh(true); } return; } if (Cfg.Pins.Any(delegate (Pin q) { return string.Equals(NormPkg(q.Path), NormPkg(e.Path), StringComparison.OrdinalIgnoreCase); })) return; Pin p = new Pin(); p.Name = e.Name; p.Path = e.Path; Cfg.Pins.Add(p); Cfg.SavePins(); Dock.Refresh(true); }
+        public static void PinEntry(Entry e) { string aum = e.Wins.Count > 0 ? Icons.Aumid(e.Wins[0].H) : ""; if (aum.Length > 0 && (e.Path.Length == 0 || e.Path.IndexOf("\\WindowsApps\\", StringComparison.OrdinalIgnoreCase) >= 0)) { Pin sp = new Pin(); sp.Name = e.Name; Icons.SaveLogo(e.Name, e.Path); sp.Path = "shell:AppsFolder\\" + aum; sp.Match = "aumid:" + aum; if (!Cfg.Pins.Any(delegate (Pin q) { return q.Path == sp.Path; })) { Cfg.Pins.Add(sp); Cfg.SavePins(); Dock.Refresh(true); } return; } if (Cfg.Pins.Any(delegate (Pin q) { return string.Equals(NormPkg(q.Path), NormPkg(e.Path), StringComparison.OrdinalIgnoreCase); })) return; Pin p = new Pin(); p.Name = e.Name; p.Path = e.Path; Cfg.Pins.Add(p); Cfg.SavePins(); Dock.Refresh(true); }
         public static void UnpinEntry(Entry e) { Cfg.Pins.RemoveAll(delegate (Pin p) { return p.Name == e.Name && p.Path == e.Path; }); Cfg.SavePins(); Dock.Refresh(true); }
         public static void EntryMenu(Entry e, Point screenPx)
         {
@@ -1602,7 +1629,7 @@ namespace StruturaOS
     // ------------------------------------------------------------------ updates straight from GitHub releases
     static class Updater
     {
-        public const string Ver = "0.1.3"; const string Repo = "Guii28/StruturaOS";
+        public const string Ver = "0.1.4"; const string Repo = "Guii28/StruturaOS";
         public static string Latest = "", Url = "", Sha = "", Msg = ""; public static bool Available, Busy;
         static string Stamp { get { return System.IO.Path.Combine(Cfg.Dir, "update-check.txt"); } }
         public static bool DueToday() { try { return !File.Exists(Stamp) || (DateTime.Now - File.GetLastWriteTime(Stamp)).TotalHours > 24; } catch { return true; } }
