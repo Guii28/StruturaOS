@@ -113,6 +113,7 @@ namespace StruturaOS
             finally { CloseHandle(h); }
             return "";
         }
+        public static bool IsTopmost(IntPtr h) { return ((long)GetLongPtr(h, -20) & 0x8) != 0; }
         public static void Place(IntPtr h, int x, int y, int w, int hh) { SetWindowPos(h, new IntPtr(-1), x, y, w, hh, 0x10 | 0x40); }
         public static void Focus(IntPtr h)
         {
@@ -939,6 +940,7 @@ namespace StruturaOS
         }
         public void Enable() { Show(); AppBar.Dock(Handle, true, (int)Math.Round(H * Sh.Scale), true); Place(); }
         public void Disable() { try { AppBar.Remove(Handle); } catch { } Hide(); }
+        public void Reassert() { try { if (Sh.Disabled || Handle == IntPtr.Zero || !IsVisible) return; if (SystemParameters.WorkArea.Top < H - 1 || !N.IsTopmost(Handle)) { AppBar.Dock(Handle, true, (int)Math.Round(H * Sh.Scale), true); Place(); } } catch (Exception ex) { Program.LogError("bar reassert " + ex.Message); } }
         IntPtr Hook(IntPtr h, int msg, IntPtr w, IntPtr l, ref bool handled)
         {
             if (msg == Tray.Msg) { handled = true; int ev = l.ToInt32() & 0xFFFF; if (ev == 0x205) Sh.TrayMenu(); else if (ev == 0x203 || ev == 0x202) AppWin.ShowIt(); }
@@ -1683,7 +1685,7 @@ namespace StruturaOS
     // ------------------------------------------------------------------ updates straight from GitHub releases
     static class Updater
     {
-        public const string Ver = "0.1.6"; const string Repo = "Guii28/StruturaOS";
+        public const string Ver = "0.1.7"; const string Repo = "Guii28/StruturaOS";
         public static string Latest = "", Url = "", Sha = "", Msg = ""; public static bool Available, Busy;
         static string Stamp { get { return System.IO.Path.Combine(Cfg.Dir, "update-check.txt"); } }
         public static bool DueToday() { try { return !File.Exists(Stamp) || (DateTime.Now - File.GetLastWriteTime(Stamp)).TotalHours > 24; } catch { return true; } }
@@ -1961,7 +1963,7 @@ namespace StruturaOS
             {
                 if (Cfg.HideTaskbar && !Sh.Snapshot && !Sh.Disabled && !Sh.TaskbarOn) Taskbar.Keep();
                 bool l = Sh.ReadLight(); if (l != Sh.Light) { Sh.Light = l; Sh.Bar.ApplyTheme(); Sh.Dock.ApplyTheme(); }
-                UpdateFront();
+                Sh.Bar.Reassert(); UpdateFront();
             };
             t.Start(); trim.Start();
 
