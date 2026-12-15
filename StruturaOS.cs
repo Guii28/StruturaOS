@@ -113,6 +113,7 @@ namespace StruturaOS
             finally { CloseHandle(h); }
             return "";
         }
+        [DllImport("user32.dll")] public static extern bool SystemParametersInfo(uint a, uint b, out RECT r, uint c);
         public static bool IsTopmost(IntPtr h) { return ((long)GetLongPtr(h, -20) & 0x8) != 0; }
         public static void Place(IntPtr h, int x, int y, int w, int hh) { SetWindowPos(h, new IntPtr(-1), x, y, w, hh, 0x10 | 0x40); }
         public static void Focus(IntPtr h)
@@ -941,7 +942,7 @@ namespace StruturaOS
         }
         public void Enable() { Show(); AppBar.Dock(Handle, true, (int)Math.Round(H * Sh.Scale), true); Place(); }
         public void Disable() { try { AppBar.Remove(Handle); } catch { } Hide(); }
-        public void Reassert() { try { if (Sh.Disabled || Handle == IntPtr.Zero || !IsVisible) return; if (SystemParameters.WorkArea.Top < H - 1 || !N.IsTopmost(Handle)) { AppBar.Dock(Handle, true, (int)Math.Round(H * Sh.Scale), true); Place(); } } catch (Exception ex) { Program.LogError("bar reassert " + ex.Message); } }
+        public void Reassert() { try { if (Sh.Disabled || Handle == IntPtr.Zero || !IsVisible) return; N.RECT wa; N.SystemParametersInfo(0x30, 0, out wa, 0); if (wa.T < (int)Math.Round(H * Sh.Scale) - 1 || !N.IsTopmost(Handle)) { AppBar.Dock(Handle, true, (int)Math.Round(H * Sh.Scale), true); Place(); } else N.SetWindowPos(Handle, new IntPtr(-1), 0, 0, 0, 0, 0x1 | 0x2 | 0x10); } catch (Exception ex) { Program.LogError("bar reassert " + ex.Message); } }
         IntPtr Hook(IntPtr h, int msg, IntPtr w, IntPtr l, ref bool handled)
         {
             if (msg == Tray.Msg) { handled = true; int ev = l.ToInt32() & 0xFFFF; if (ev == 0x205) Sh.TrayMenu(); else if (ev == 0x203 || ev == 0x202) AppWin.ShowIt(); }
@@ -1686,7 +1687,7 @@ namespace StruturaOS
     // ------------------------------------------------------------------ updates straight from GitHub releases
     static class Updater
     {
-        public const string Ver = "0.1.8"; const string Repo = "Guii28/StruturaOS";
+        public const string Ver = "0.1.9"; const string Repo = "Guii28/StruturaOS";
         public static string Latest = "", Url = "", Sha = "", Msg = ""; public static bool Available, Busy;
         static string Stamp { get { return System.IO.Path.Combine(Cfg.Dir, "update-check.txt"); } }
         public static bool DueToday() { try { return !File.Exists(Stamp) || (DateTime.Now - File.GetLastWriteTime(Stamp)).TotalHours > 24; } catch { return true; } }
@@ -1918,7 +1919,7 @@ namespace StruturaOS
                 Sh.Front = proc.Equals("ApplicationFrameHost", StringComparison.OrdinalIgnoreCase) ? tt.ToString() : Sh.Friendly(exe, proc); Sh.FrontWin = fg;
             }
             Sh.Bar.SetFront(Sh.Front);
-            N.RECT r; N.GetWindowRect(fg, out r); bool full = !desk && r.L <= 0 && r.T <= 0 && r.R >= N.GetSystemMetrics(0) && r.B >= N.GetSystemMetrics(1);
+            N.RECT r; N.GetWindowRect(fg, out r); bool full = !desk && cls != "Windows.UI.Core.CoreWindow" && cls != "CEF-OSC-WIDGET" && cls != "XamlExplorerHostIslandWindow" && cls != "ApplicationManager_DesktopShellWindow" && N.IsWindowVisible(fg) && !N.IsIconic(fg) && r.L <= 0 && r.T <= 0 && r.R >= N.GetSystemMetrics(0) && r.B >= N.GetSystemMetrics(1);
             if (full != Sh.Hidden && !Sh.Snapshot) { Sh.Hidden = full; if (!Sh.Disabled) Sh.Bar.Visibility = full ? Visibility.Hidden : Visibility.Visible; Sh.Dock.SetVisible(!full); }
         }
 
@@ -1964,7 +1965,8 @@ namespace StruturaOS
             {
                 if (Cfg.HideTaskbar && !Sh.Snapshot && !Sh.Disabled && !Sh.TaskbarOn) Taskbar.Keep();
                 bool l = Sh.ReadLight(); if (l != Sh.Light) { Sh.Light = l; Sh.Bar.ApplyTheme(); Sh.Dock.ApplyTheme(); }
-                Sh.Bar.Reassert(); UpdateFront();
+                if (!Sh.Hidden && !Sh.Disabled && !Sh.Snapshot) { if (Sh.Bar.Visibility != Visibility.Visible) Sh.Bar.Visibility = Visibility.Visible; if (Sh.Dock.Visibility != Visibility.Visible) Sh.Dock.SetVisible(true); }
+                UpdateFront(); Sh.Bar.Reassert();
             };
             t.Start(); trim.Start();
 
