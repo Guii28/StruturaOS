@@ -34,6 +34,12 @@ How it stays small: the Dock is one transparent window with pre-rendered icon bi
 - **App window:** sidebar settings app (shows in Task Manager), on/off switch, start with Windows.
 - Uses the native Windows minimize/restore animations.
 
+## Install
+
+Download **StruturaOS-Setup.exe** from the latest release and run it. It installs for your user (no administrator), adds a Start Menu shortcut and an entry in Settings > Apps > Installed apps, where you can **Uninstall** it (that also brings the Windows taskbar back). Your Dock and settings live in %APPDATA%\StruturaOS and are kept across updates; the uninstaller asks before deleting them. Silent switches: `/S` install, `/U` uninstall, `/AUTOSTART`, `/NOLAUNCH`, `/D=folder`.
+
+To build the installer yourself: run build.ps1, then installer\build-installer.ps1.
+
 ## Build and run
 
 ```powershell

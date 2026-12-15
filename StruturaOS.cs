@@ -148,6 +148,7 @@ namespace StruturaOS
                 else if (k == "hotkey") Hotkey = v.ToLower();
             }
             string d = System.IO.Path.Combine(Dir, "dock.txt");
+            try { if (File.Exists(d) && new FileInfo(d).Length < 10 && File.Exists(d + ".bak")) File.Copy(d + ".bak", d, true); else if (!File.Exists(d) && File.Exists(d + ".bak")) File.Copy(d + ".bak", d); } catch { }
             if (!File.Exists(d)) File.WriteAllText(d, DefaultPins());
             Pins.Clear();
             foreach (string raw in File.ReadAllLines(d))
@@ -166,7 +167,9 @@ namespace StruturaOS
         {
             StringBuilder sb = new StringBuilder("# Name|Path or shell:AppsFolder id|Arguments|Match (process name, or window title for Store apps)\r\n");
             foreach (Pin p in Pins) sb.Append(p.Name + "|" + p.Path + "|" + p.Args + "|" + p.Match + "\r\n");
-            File.WriteAllText(System.IO.Path.Combine(Dir, "dock.txt"), sb.ToString());
+            string f = System.IO.Path.Combine(Dir, "dock.txt"), tmp = f + ".tmp";
+            try { File.WriteAllText(tmp, sb.ToString()); if (File.Exists(f)) File.Copy(f, f + ".bak", true); if (File.Exists(f)) File.Delete(f); File.Move(tmp, f); }
+            catch { try { File.WriteAllText(f, sb.ToString()); } catch { } }
         }
         static string DefaultPins()
         {
@@ -619,6 +622,13 @@ namespace StruturaOS
         }
         public static void Quit(Entry e) { foreach (WinInfo w in e.Wins) N.PostMessage(w.H, 0x10, IntPtr.Zero, IntPtr.Zero); }
         public static void PinEntry(Entry e) { string aum = e.Wins.Count > 0 ? Icons.Aumid(e.Wins[0].H) : ""; if (aum.Length > 0 && (e.Path.Length == 0 || e.Path.IndexOf("\\WindowsApps\\", StringComparison.OrdinalIgnoreCase) >= 0)) { Pin sp = new Pin(); sp.Name = e.Name; Icons.SaveLogo(e.Name, e.Path); sp.Path = "shell:AppsFolder\\" + aum; sp.Match = "aumid:" + aum; if (!Cfg.Pins.Any(delegate (Pin q) { return q.Path == sp.Path; })) { Cfg.Pins.Add(sp); Cfg.SavePins(); Dock.Refresh(true); } return; } if (Cfg.Pins.Any(delegate (Pin q) { return string.Equals(NormPkg(q.Path), NormPkg(e.Path), StringComparison.OrdinalIgnoreCase); })) return; Pin p = new Pin(); p.Name = e.Name; p.Path = e.Path; Cfg.Pins.Add(p); Cfg.SavePins(); Dock.Refresh(true); }
+        public static void PinAt(Entry e, int idx)
+        {
+            string aum = e.Wins.Count > 0 ? Icons.Aumid(e.Wins[0].H) : ""; Pin np = new Pin(); np.Name = e.Name; np.Path = e.Path;
+            if (aum.Length > 0 && (e.Path.Length == 0 || e.Path.IndexOf("\\WindowsApps\\", StringComparison.OrdinalIgnoreCase) >= 0)) { Icons.SaveLogo(e.Name, e.Path); np.Path = "shell:AppsFolder\\" + aum; np.Match = "aumid:" + aum; }
+            if (np.Path.Length == 0 || Cfg.Pins.Any(delegate (Pin q) { return string.Equals(NormPkg(q.Path), NormPkg(np.Path), StringComparison.OrdinalIgnoreCase); })) return;
+            Cfg.Pins.Insert(Math.Min(Math.Max(idx, 0), Cfg.Pins.Count), np); Cfg.SavePins(); Dock.Refresh(true);
+        }
         public static void UnpinEntry(Entry e) { Cfg.Pins.RemoveAll(delegate (Pin p) { return p.Name == e.Name && p.Path == e.Path; }); Cfg.SavePins(); Dock.Refresh(true); }
         public static void EntryMenu(Entry e, Point screenPx)
         {
@@ -1126,6 +1136,7 @@ namespace StruturaOS
                 Cfg.Pins.Remove(sl.E.P); Cfg.Pins.Insert(Math.Min(pin, Cfg.Pins.Count), sl.E.P); Cfg.SavePins();
                 slots.Remove(sl); int at = 0, seen = 0; for (int i = 0; i < slots.Count; i++) { if (seen == pin) break; at = i + 1; if (slots[i].E.Pinned && !slots[i].Dying) seen++; } slots.Insert(pin == 0 ? 0 : at, sl);
             }
+            else if (sl.E.Path.Length > 0 || sl.E.Wins.Count > 0) Sh.PinAt(sl.E, pin);
             ComputeLayout(); Flip(before); sl.Off = (dl + (Icons.F - 1) / 2 * sl.Size) - sl.LX; sl.OffY = (dt + (Icons.F - 1) / 2 * sl.Size) - (Hh - Pad - sl.Size);
             sl.Dot.Visibility = sl.E.Wins.Count > 0 ? Visibility.Visible : Visibility.Hidden; Attach(); Refresh(true);
         }
@@ -1629,7 +1640,7 @@ namespace StruturaOS
     // ------------------------------------------------------------------ updates straight from GitHub releases
     static class Updater
     {
-        public const string Ver = "0.1.4"; const string Repo = "Guii28/StruturaOS";
+        public const string Ver = "0.1.5"; const string Repo = "Guii28/StruturaOS";
         public static string Latest = "", Url = "", Sha = "", Msg = ""; public static bool Available, Busy;
         static string Stamp { get { return System.IO.Path.Combine(Cfg.Dir, "update-check.txt"); } }
         public static bool DueToday() { try { return !File.Exists(Stamp) || (DateTime.Now - File.GetLastWriteTime(Stamp)).TotalHours > 24; } catch { return true; } }
