@@ -817,7 +817,8 @@ namespace StruturaOS
 
             Buddy.Draw(bFace, "idle"); bFace.RenderTransform = bBob; bMsg = Txt("", FontWeights.Normal); bMsg.Margin = new Thickness(6, 0, 0, 0); bMsg.MaxWidth = 280; bMsg.TextTrimming = TextTrimming.CharacterEllipsis;
             StackPanel bp0 = new StackPanel { Orientation = Orientation.Horizontal }; bp0.Children.Add(new Viewbox { Width = 17, Height = 17, Child = bFace }); bp0.Children.Add(bMsg);
-            right.Children.Add(Btn(bp0, delegate { BuddyMenu(); }, 7));
+            StackPanel mid = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+            mid.Children.Add(Btn(bp0, delegate { BuddyMenu(); }, 7)); root.Children.Add(mid);
             bLife = new DispatcherTimer(); bLife.Tick += delegate { bLife.Stop(); SetBuddy("idle", ""); };
             right.Children.Add(Btn(Ico("\uE70E"), delegate { BgPanel.Toggle(); }, 7));
             right.Children.Add(Btn(Ico(""), delegate { QuickPanel.Toggle(); }, 7));
@@ -1710,7 +1711,7 @@ namespace StruturaOS
     // ------------------------------------------------------------------ updates straight from GitHub releases
     static class Updater
     {
-        public const string Ver = "0.3.0"; const string Repo = "Guii28/StruturaOS";
+        public const string Ver = "0.3.1"; const string Repo = "Guii28/StruturaOS";
         public static string Latest = "", Url = "", Sha = "", Msg = ""; public static bool Available, Busy;
         static string Stamp { get { return System.IO.Path.Combine(Cfg.Dir, "update-check.txt"); } }
         public static bool DueToday() { try { return !File.Exists(Stamp) || (DateTime.Now - File.GetLastWriteTime(Stamp)).TotalHours > 24; } catch { return true; } }
