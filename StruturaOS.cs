@@ -1094,7 +1094,7 @@ namespace StruturaOS
             List<WinInfo> wins = Sh.EnumWins(); Sh.Wins = wins; entries = Sh.Build(wins);
             string s = string.Join("|", entries.Select(delegate (Entry e) { return KeyOf(e) + ":" + (e.Wins.Count > 0 ? 1 : 0); }).ToArray());
             if (s == sig && !force) { pendingSig = ""; UpdateDots(); return; }
-            if (!force && s != pendingSig && slots.Count > 0) { pendingSig = s; return; } // changes must be seen twice in a row: avoids flicker from half-created windows
+            if (!force && s != pendingSig && slots.Count > 0) { pendingSig = s; Program.Poke(); return; } // changes must be seen twice in a row: avoids flicker from half-created windows
             pendingSig = ""; sig = s; Rebuild();
         }
         string lastDots = "";
@@ -1687,7 +1687,7 @@ namespace StruturaOS
     // ------------------------------------------------------------------ updates straight from GitHub releases
     static class Updater
     {
-        public const string Ver = "0.1.9"; const string Repo = "Guii28/StruturaOS";
+        public const string Ver = "0.2.0"; const string Repo = "Guii28/StruturaOS";
         public static string Latest = "", Url = "", Sha = "", Msg = ""; public static bool Available, Busy;
         static string Stamp { get { return System.IO.Path.Combine(Cfg.Dir, "update-check.txt"); } }
         public static bool DueToday() { try { return !File.Exists(Stamp) || (DateTime.Now - File.GetLastWriteTime(Stamp)).TotalHours > 24; } catch { return true; } }
@@ -1905,7 +1905,7 @@ namespace StruturaOS
             GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect();
             N.SetProcessWorkingSetSize(Process.GetCurrentProcess().Handle, new IntPtr(-1), new IntPtr(-1));
         }
-        static void Poke() { if (debounce != null && !debounce.IsEnabled) debounce.Start(); } // throttle: a burst of window events costs one refresh
+        internal static void Poke() { if (debounce != null && !debounce.IsEnabled) debounce.Start(); } // throttle: a burst of window events costs one refresh
 
         public static void UpdateFront()
         {
@@ -1949,7 +1949,7 @@ namespace StruturaOS
             if (Cfg.HideTaskbar && !Sh.Snapshot) Taskbar.Hide();
             if (!Sh.Snapshot) Tray.Add(Sh.Bar.Handle);
 
-            debounce = new DispatcherTimer(); debounce.Interval = TimeSpan.FromMilliseconds(150);
+            debounce = new DispatcherTimer(); debounce.Interval = TimeSpan.FromMilliseconds(70);
             debounce.Tick += delegate { debounce.Stop(); Sh.Dock.Refresh(false); UpdateFront(); };
             trim = new DispatcherTimer(); trim.Interval = TimeSpan.FromSeconds(5); trim.Tick += delegate { trim.Stop(); Trim(); };
             if (!Sh.Snapshot)
