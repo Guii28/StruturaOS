@@ -547,14 +547,14 @@ namespace StruturaOS
         {
             try
             {
-                string want = NormPkg(exe), name = System.IO.Path.GetFileNameWithoutExtension(exe); HashSet<uint> pids = new HashSet<uint>();
+                string want = NormPkg(exe), name = System.IO.Path.GetFileNameWithoutExtension(exe); if (name.Equals("explorer", StringComparison.OrdinalIgnoreCase) || name.Equals("ApplicationFrameHost", StringComparison.OrdinalIgnoreCase) || name.Equals("svchost", StringComparison.OrdinalIgnoreCase)) return false; HashSet<uint> pids = new HashSet<uint>();
                 foreach (Process p in Process.GetProcessesByName(name)) { try { if (string.Equals(NormPkg(ExeCached((uint)p.Id)), want, StringComparison.OrdinalIgnoreCase)) pids.Add((uint)p.Id); } catch { } }
                 if (pids.Count == 0) return false; IntPtr found = IntPtr.Zero; long best = 0;
                 N.EnumWindows(delegate (IntPtr h, IntPtr _)
                 {
-                    if (N.IsWindowVisible(h) || N.GetWindow(h, 4) != IntPtr.Zero) return true; uint pid; N.GetWindowThreadProcessId(h, out pid); if (!pids.Contains(pid)) return true;
+                    if (N.IsWindowVisible(h) || N.GetWindow(h, 4) != IntPtr.Zero || (N.Style(h, -20) & 0x80) != 0) return true; uint pid; N.GetWindowThreadProcessId(h, out pid); if (!pids.Contains(pid)) return true;
                     StringBuilder t = new StringBuilder(256); N.GetWindowText(h, t, 256); if (t.Length == 0) return true; N.RECT r; N.GetWindowRect(h, out r); long area = (long)(r.R - r.L) * (r.B - r.T);
-                    if (r.R - r.L > 260 && r.B - r.T > 160 && area > best) { best = area; found = h; } return true;
+                    if (r.R - r.L > 260 && r.B - r.T > 160 && r.R > -5000 && r.L < 20000 && area > best) { best = area; found = h; } return true;
                 }, IntPtr.Zero);
                 if (found == IntPtr.Zero) return false; N.ShowWindow(found, 9); N.ShowWindow(found, 5); N.Focus(found); return true;
             }
@@ -646,7 +646,8 @@ namespace StruturaOS
             return res;
         }
         static Dictionary<uint, string> exeCache = new Dictionary<uint, string>(); static Dictionary<string, string> friendly = new Dictionary<string, string>();
-        public static string ExeCached(uint pid) { string e; if (exeCache.TryGetValue(pid, out e) && e.Length > 0) return e; if (exeCache.Count > 400) exeCache.Clear(); e = N.ExePath(pid); exeCache[pid] = e; return e; }
+        static DateTime exeStamp = DateTime.Now;
+        public static string ExeCached(uint pid) { string e; if ((DateTime.Now - exeStamp).TotalSeconds > 30) { exeCache.Clear(); exeStamp = DateTime.Now; } if (exeCache.TryGetValue(pid, out e) && e.Length > 0) return e; if (exeCache.Count > 400) exeCache.Clear(); e = N.ExePath(pid); exeCache[pid] = e; return e; }
         public static string Friendly(string exe, string proc) { string f; if (friendly.TryGetValue(exe, out f)) return f; f = FriendlyRaw(exe, proc); friendly[exe] = f; return f; }
         static string FriendlyRaw(string exe, string proc)
         {
@@ -1685,7 +1686,7 @@ namespace StruturaOS
     // ------------------------------------------------------------------ updates straight from GitHub releases
     static class Updater
     {
-        public const string Ver = "0.1.7"; const string Repo = "Guii28/StruturaOS";
+        public const string Ver = "0.1.8"; const string Repo = "Guii28/StruturaOS";
         public static string Latest = "", Url = "", Sha = "", Msg = ""; public static bool Available, Busy;
         static string Stamp { get { return System.IO.Path.Combine(Cfg.Dir, "update-check.txt"); } }
         public static bool DueToday() { try { return !File.Exists(Stamp) || (DateTime.Now - File.GetLastWriteTime(Stamp)).TotalHours > 24; } catch { return true; } }
