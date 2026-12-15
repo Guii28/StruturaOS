@@ -1687,7 +1687,7 @@ namespace StruturaOS
     // ------------------------------------------------------------------ updates straight from GitHub releases
     static class Updater
     {
-        public const string Ver = "0.2.0"; const string Repo = "Guii28/StruturaOS";
+        public const string Ver = "0.2.1"; const string Repo = "Guii28/StruturaOS";
         public static string Latest = "", Url = "", Sha = "", Msg = ""; public static bool Available, Busy;
         static string Stamp { get { return System.IO.Path.Combine(Cfg.Dir, "update-check.txt"); } }
         public static bool DueToday() { try { return !File.Exists(Stamp) || (DateTime.Now - File.GetLastWriteTime(Stamp)).TotalHours > 24; } catch { return true; } }
@@ -1787,7 +1787,7 @@ namespace StruturaOS
         {
             StackPanel sp = new StackPanel(); sp.Children.Add(Heading("About", "StruturaOS · open source (MIT)"));
             StackPanel cr = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 14) }; cr.Children.Add(new Image { Source = Logo.Render(96), Width = 46, Height = 46 });
-            StackPanel crt = new StackPanel { Margin = new Thickness(12, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center }; crt.Children.Add(T("Created by Guilherme", 15, fg, FontWeights.SemiBold)); crt.Children.Add(T("Credits", 11, dim, FontWeights.Normal)); cr.Children.Add(crt); sp.Children.Add(cr);
+            StackPanel crt = new StackPanel { Margin = new Thickness(12, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center }; crt.Children.Add(T("by Guilherme José Taborda", 15, fg, FontWeights.SemiBold)); TextBlock ig = T("@guijtaborda on Instagram", 11, accent, FontWeights.Normal); ig.Cursor = Cursors.Hand; ig.MouseLeftButtonUp += delegate { try { Process.Start(new ProcessStartInfo("https://instagram.com/guijtaborda") { UseShellExecute = true }); } catch { } }; crt.Children.Add(ig); cr.Children.Add(crt); sp.Children.Add(cr);
             sp.Children.Add(Group(Row("Spotlight", "Search apps, files and do quick math", T("Alt + Space", 12.5, dim, FontWeights.SemiBold), false), Row("Auto-hide the Dock", "", T("Win + Alt + D", 12.5, dim, FontWeights.SemiBold), false), Row("Toggle Windows taskbar", "", T("Win + Alt + T", 12.5, dim, FontWeights.SemiBold), false), Row("Emergency quit", "Restores the Windows taskbar", T("Ctrl + Alt + Shift + Q", 12.5, dim, FontWeights.SemiBold), true)));
             TextBlock n = T("If something ever goes wrong, run  StruturaOS.exe --restore  to bring the Windows taskbar back.", 12, dim, FontWeights.Normal); n.TextWrapping = TextWrapping.Wrap; sp.Children.Add(n); return sp;
         }

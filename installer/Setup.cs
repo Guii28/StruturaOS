@@ -18,7 +18,7 @@ namespace StruturaSetup
 {
     static class Program
     {
-        public const string Ver = "0.2.0";
+        public const string Ver = "0.2.1";
         const string UKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\StruturaOS", RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool MoveFileEx(string a, string b, int flags);
 
@@ -78,7 +78,7 @@ namespace StruturaSetup
             Shortcut(StartMenu, exe, dir, ico); if (desktop) Shortcut(Desktop, exe, dir, ico);
             using (RegistryKey k = Registry.CurrentUser.CreateSubKey(UKey))
             {
-                k.SetValue("DisplayName", "StruturaOS"); k.SetValue("DisplayVersion", Ver); k.SetValue("Publisher", "Guilherme"); k.SetValue("InstallLocation", dir);
+                k.SetValue("DisplayName", "StruturaOS"); k.SetValue("DisplayVersion", Ver); k.SetValue("Publisher", "Guilherme José Taborda"); k.SetValue("InstallLocation", dir);
                 k.SetValue("DisplayIcon", ico); k.SetValue("UninstallString", "\"" + un + "\""); k.SetValue("QuietUninstallString", "\"" + un + "\" /U /S");
                 k.SetValue("URLInfoAbout", "https://github.com/Guii28/StruturaOS"); k.SetValue("NoModify", 1, RegistryValueKind.DWord); k.SetValue("NoRepair", 1, RegistryValueKind.DWord);
                 k.SetValue("EstimatedSize", (int)(new FileInfo(exe).Length / 1024 + new FileInfo(un).Length / 1024), RegistryValueKind.DWord);

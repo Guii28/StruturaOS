@@ -4,7 +4,7 @@ A tiny, native **macOS-style shell for Windows 10/11**: a top menu bar, a glass 
 Written as a single C# file and compiled with the compiler that ships with Windows (no SDK, no injection, no drivers).
 Idle cost: a few MB of RAM and ~0% CPU.
 
-Created by Guilherme. MIT licensed.
+Created by Guilherme José Taborda ([@guijtaborda](https://instagram.com/guijtaborda) on Instagram). MIT licensed.
 
 <p align="center"><img src="docs/dock.png" alt="Dock" width="520"></p>
 
