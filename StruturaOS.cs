@@ -457,7 +457,7 @@ namespace StruturaOS
         }
         public static void Run(string file, string args)
         {
-            try { ProcessStartInfo p = new ProcessStartInfo(file); if (!string.IsNullOrEmpty(args)) p.Arguments = args; p.UseShellExecute = true; Process.Start(p); } catch { }
+            try { ProcessStartInfo p = new ProcessStartInfo(ResolveExe(file)); if (!string.IsNullOrEmpty(args)) p.Arguments = args; p.UseShellExecute = true; Process.Start(p); } catch { }
         }
         public static List<WinInfo> EnumWins()
         {
@@ -478,9 +478,24 @@ namespace StruturaOS
             }, IntPtr.Zero);
             return l;
         }
+        static string NormPkg(string path) { return System.Text.RegularExpressions.Regex.Replace(path ?? "", @"(?i)(\\WindowsApps\\[^\\_]+)_[0-9.]+_", "$1_*_"); }
+        // a pinned Store app keeps working after it updates (its folder name carries the version): find the installed folder
+        public static string ResolveExe(string path)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(path) || path.Length < 3 || path[1] != ':' || File.Exists(path) || Directory.Exists(path)) return path;
+                System.Text.RegularExpressions.Match m = System.Text.RegularExpressions.Regex.Match(path, @"(?i)^(.*\\WindowsApps\\)([^\\_]+)_[0-9.]+_([^\\]*)(\\.*)$");
+                if (!m.Success) return path;
+                string[] dirs = Directory.GetDirectories(m.Groups[1].Value, m.Groups[2].Value + "_*_" + m.Groups[3].Value);
+                Array.Sort(dirs); for (int i = dirs.Length - 1; i >= 0; i--) { string c = dirs[i] + m.Groups[4].Value; if (File.Exists(c)) return c; }
+            }
+            catch { }
+            return path;
+        }
         static bool Matches(Pin p, WinInfo w)
         {
-            if (p.Path.Length > 2 && p.Path[1] == ':' && string.Equals(p.Path, w.Exe, StringComparison.OrdinalIgnoreCase)) return true;
+            if (p.Path.Length > 2 && p.Path[1] == ':' && string.Equals(NormPkg(p.Path), NormPkg(w.Exe), StringComparison.OrdinalIgnoreCase)) return true;
             if (p.Match.Length > 0)
             {
                 if (w.Afh) return w.Title.IndexOf(p.Match, StringComparison.OrdinalIgnoreCase) >= 0;
@@ -536,7 +551,7 @@ namespace StruturaOS
             else if (e.Path.Length > 0) { Dock.Bounce(e); Run(e.Path, e.Args); }
         }
         public static void Quit(Entry e) { foreach (WinInfo w in e.Wins) N.PostMessage(w.H, 0x10, IntPtr.Zero, IntPtr.Zero); }
-        public static void PinEntry(Entry e) { Pin p = new Pin(); p.Name = e.Name; p.Path = e.Path; Cfg.Pins.Add(p); Cfg.SavePins(); Dock.Refresh(true); }
+        public static void PinEntry(Entry e) { if (Cfg.Pins.Any(delegate (Pin q) { return string.Equals(NormPkg(q.Path), NormPkg(e.Path), StringComparison.OrdinalIgnoreCase); })) return; Pin p = new Pin(); p.Name = e.Name; p.Path = e.Path; Cfg.Pins.Add(p); Cfg.SavePins(); Dock.Refresh(true); }
         public static void UnpinEntry(Entry e) { Cfg.Pins.RemoveAll(delegate (Pin p) { return p.Name == e.Name && p.Path == e.Path; }); Cfg.SavePins(); Dock.Refresh(true); }
         public static void EntryMenu(Entry e, Point screenPx)
         {
@@ -1547,7 +1562,7 @@ namespace StruturaOS
     // ------------------------------------------------------------------ updates straight from GitHub releases
     static class Updater
     {
-        public const string Ver = "0.1.1"; const string Repo = "Guii28/StruturaOS";
+        public const string Ver = "0.1.2"; const string Repo = "Guii28/StruturaOS";
         public static string Latest = "", Url = "", Sha = "", Msg = ""; public static bool Available, Busy;
         static string Stamp { get { return System.IO.Path.Combine(Cfg.Dir, "update-check.txt"); } }
         public static bool DueToday() { try { return !File.Exists(Stamp) || (DateTime.Now - File.GetLastWriteTime(Stamp)).TotalHours > 24; } catch { return true; } }
