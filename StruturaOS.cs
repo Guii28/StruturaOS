@@ -1643,14 +1643,17 @@ namespace StruturaOS
             using (DrawingContext dc = dv.RenderOpen())
             {
                 dc.PushTransform(new ScaleTransform(px / 64.0, px / 64.0));
-                LinearGradientBrush body = new LinearGradientBrush(Color.FromRgb(0xFF, 0xFF, 0xFF), Color.FromRgb(0xE4, 0xE6, 0xEC), 90);
-                dc.DrawRoundedRectangle(body, new Pen(new SolidColorBrush(Color.FromArgb(50, 0, 0, 0)), 0.8), new Rect(2, 2, 60, 60), 15, 15);
-                dc.PushClip(new RectangleGeometry(new Rect(2, 2, 60, 60), 15, 15));
-                dc.DrawRectangle(new LinearGradientBrush(Color.FromRgb(0xFF, 0x8A, 0x3D), Color.FromRgb(0xF0, 0x5A, 0x1E), 90), null, new Rect(2, 2, 60, 19)); dc.Pop();
-                Brush dot = new SolidColorBrush(Color.FromArgb(235, 255, 255, 255)); dc.DrawEllipse(dot, null, new Point(22, 11.5), 2.6, 2.6); dc.DrawEllipse(dot, null, new Point(42, 11.5), 2.6, 2.6);
-                Brush ink = new SolidColorBrush(Color.FromRgb(0x23, 0x2B, 0x4A)); dc.DrawEllipse(ink, null, new Point(24.5, 33), 3, 3); dc.DrawEllipse(ink, null, new Point(39.5, 33), 3, 3);
-                Pen sm = new Pen(ink, 2.4); sm.StartLineCap = PenLineCap.Round; sm.EndLineCap = PenLineCap.Round; dc.DrawGeometry(null, sm, Geometry.Parse("M26 41q6 5 12 0"));
-                dc.DrawRoundedRectangle(new SolidColorBrush(Color.FromArgb(200, 0x7C, 0x84, 0x9A)), null, new Rect(20, 51, 24, 5), 2.5, 2.5); // the "dock"
+                // a graphite tile with a block "S" built from stacked bars (a structure), in an ember-to-magenta gradient
+                LinearGradientBrush body = new LinearGradientBrush(Color.FromRgb(0x32, 0x36, 0x4A), Color.FromRgb(0x0B, 0x0D, 0x15), 90);
+                dc.DrawRoundedRectangle(body, new Pen(new LinearGradientBrush(Color.FromArgb(120, 255, 255, 255), Color.FromArgb(10, 255, 255, 255), 90), 1.0), new Rect(2, 2, 60, 60), 15, 15);
+                Geometry sg = new RectangleGeometry(new Rect(19, 14, 27, 9), 4.5, 4.5);
+                Rect[] parts = { new Rect(19, 14, 9, 22), new Rect(19, 27, 27, 9), new Rect(37, 27, 9, 23), new Rect(19, 41, 27, 9) };
+                foreach (Rect r in parts) sg = new CombinedGeometry(GeometryCombineMode.Union, sg, new RectangleGeometry(r, 4.5, 4.5));
+                dc.PushTransform(new TranslateTransform(0.8, 2.2)); dc.DrawGeometry(new SolidColorBrush(Color.FromArgb(110, 0, 0, 0)), null, sg); dc.Pop();
+                LinearGradientBrush ember = new LinearGradientBrush(); ember.StartPoint = new Point(0, 0); ember.EndPoint = new Point(1, 1);
+                ember.GradientStops.Add(new GradientStop(Color.FromRgb(0xFF, 0xC0, 0x4D), 0)); ember.GradientStops.Add(new GradientStop(Color.FromRgb(0xFF, 0x5A, 0x2E), 0.55)); ember.GradientStops.Add(new GradientStop(Color.FromRgb(0xD6, 0x2E, 0x8C), 1));
+                dc.DrawGeometry(ember, null, sg);
+                dc.DrawLine(new Pen(new SolidColorBrush(Color.FromArgb(70, 255, 255, 255)), 0.8), new Point(23, 15), new Point(42, 15)); // top highlight
                 dc.Pop();
             }
             RenderTargetBitmap rtb = new RenderTargetBitmap(px, px, 96, 96, PixelFormats.Pbgra32); rtb.Render(dv); rtb.Freeze(); return rtb;
