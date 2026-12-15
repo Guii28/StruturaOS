@@ -72,3 +72,18 @@ The app checks GitHub releases about once a day and shows it in the settings win
 ## Notes
 
 StruturaOS hides the Windows taskbar while it runs and restores it when you quit. The executable is not code-signed, so Windows SmartScreen may warn the first time you run it.
+
+
+## Status face (notifications and approvals)
+
+The top bar has a small face next to the system icons. Any program can make it react:
+
+```
+StruturaOS.exe --signal ask    "Claude wants to run a command"
+StruturaOS.exe --signal ok     "Task finished"
+StruturaOS.exe --signal error  "Something went wrong"
+StruturaOS.exe --signal denied "You denied the command"
+StruturaOS.exe --signal clear
+```
+
+Or drop a text file `state|message|source` with the `.sig` extension into `%APPDATA%\Strutura\bus`. Click the face to see the last notifications. The folder is shared on purpose, so StruturaNotes and StruturaAI can use the same face later; each app still works alone.

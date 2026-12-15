@@ -794,7 +794,7 @@ namespace StruturaOS
     {
         public IntPtr Handle;
         public SolidColorBrush Fg = new SolidColorBrush(Colors.White);
-        TextBlock appName, clock, batt; Border appBtn, logoBtn, winBtn; StackPanel left;
+        TextBlock appName, clock, batt, bMsg; Border appBtn, logoBtn, winBtn; StackPanel left; Canvas bFace = new Canvas { Width = 30, Height = 30 }; TranslateTransform bBob = new TranslateTransform(); DispatcherTimer bLife;
         const double H = 24;
         static readonly FontFamily Ui = new FontFamily("Segoe UI Variable Text, Segoe UI");
 
@@ -815,6 +815,10 @@ namespace StruturaOS
             string[] names = { "File", "Edit", "View", "Window", "Help" };
             foreach (string n in names) { string nn = n; Border b = null; b = Btn(Txt(n, FontWeights.Normal), delegate { TopMenu(nn, b); }, 10); left.Children.Add(b); if (n == "Window") winBtn = b; }
 
+            Buddy.Draw(bFace, "idle"); bFace.RenderTransform = bBob; bMsg = Txt("", FontWeights.Normal); bMsg.Margin = new Thickness(6, 0, 0, 0); bMsg.MaxWidth = 280; bMsg.TextTrimming = TextTrimming.CharacterEllipsis;
+            StackPanel bp0 = new StackPanel { Orientation = Orientation.Horizontal }; bp0.Children.Add(new Viewbox { Width = 17, Height = 17, Child = bFace }); bp0.Children.Add(bMsg);
+            right.Children.Add(Btn(bp0, delegate { BuddyMenu(); }, 7));
+            bLife = new DispatcherTimer(); bLife.Tick += delegate { bLife.Stop(); SetBuddy("idle", ""); };
             right.Children.Add(Btn(Ico("\uE70E"), delegate { BgPanel.Toggle(); }, 7));
             right.Children.Add(Btn(Ico(""), delegate { QuickPanel.Toggle(); }, 7));
             batt = Txt("", FontWeights.Normal); StackPanel bp = new StackPanel { Orientation = Orientation.Horizontal }; batt.Margin = new Thickness(0, 0, 5, 0); bp.Children.Add(batt); bp.Children.Add(Ico(""));
@@ -824,6 +828,25 @@ namespace StruturaOS
             clock = Txt("", FontWeights.Normal); right.Children.Add(Btn(clock, delegate { N.keybd_event(0x5B, 0, 0, UIntPtr.Zero); N.keybd_event(0x4E, 0, 0, UIntPtr.Zero); N.keybd_event(0x4E, 0, 2, UIntPtr.Zero); N.keybd_event(0x5B, 0, 2, UIntPtr.Zero); }, 8));
 
             DispatcherTimer t = new DispatcherTimer(); t.Interval = TimeSpan.FromSeconds(1); t.Tick += delegate { Tick(); }; t.Start(); Tick();
+        }
+        public void SetBuddy(string st, string text)
+        {
+            try
+            {
+                Buddy.Draw(bFace, st); bMsg.Text = text; bBob.BeginAnimation(TranslateTransform.YProperty, null); bLife.Stop();
+                if (st == "ask") bBob.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(0, -4, TimeSpan.FromMilliseconds(450)) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever, EasingFunction = new SineEase() });
+                if (st != "idle") { bLife.Interval = TimeSpan.FromSeconds(st == "ask" ? 600 : st == "ok" ? 8 : 15); bLife.Start(); }
+                Program.TrimSoon();
+            }
+            catch (Exception ex) { Program.LogError("setbuddy " + ex.Message); }
+        }
+        void BuddyMenu()
+        {
+            List<MI> m = new List<MI>(); MI t = new MI(); t.Text = "Notifications"; t.Off = true; t.Bold = true; m.Add(t);
+            if (Buddy.History.Count == 0) { MI e = new MI(); e.Text = "Nothing yet"; e.Off = true; m.Add(e); }
+            foreach (string h in Buddy.History) { MI i = new MI(); i.Text = h; i.Off = true; m.Add(i); }
+            if (Buddy.History.Count > 0) m.Add(new MI("Clear", delegate { Buddy.History.Clear(); SetBuddy("idle", ""); }));
+            Show(m, bFace);
         }
         TextBlock Txt(string s, FontWeight w) { TextBlock t = new TextBlock { Text = s, Foreground = Fg, FontWeight = w, VerticalAlignment = VerticalAlignment.Center }; return t; }
         TextBlock Ico(string g) { return new TextBlock { Text = g, Foreground = Fg, FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"), FontSize = 13, VerticalAlignment = VerticalAlignment.Center }; }
@@ -1687,7 +1710,7 @@ namespace StruturaOS
     // ------------------------------------------------------------------ updates straight from GitHub releases
     static class Updater
     {
-        public const string Ver = "0.2.1"; const string Repo = "Guii28/StruturaOS";
+        public const string Ver = "0.3.0"; const string Repo = "Guii28/StruturaOS";
         public static string Latest = "", Url = "", Sha = "", Msg = ""; public static bool Available, Busy;
         static string Stamp { get { return System.IO.Path.Combine(Cfg.Dir, "update-check.txt"); } }
         public static bool DueToday() { try { return !File.Exists(Stamp) || (DateTime.Now - File.GetLastWriteTime(Stamp)).TotalHours > 24; } catch { return true; } }
@@ -1895,6 +1918,65 @@ namespace StruturaOS
     }
 
     // ------------------------------------------------------------------ app
+
+    // ------------------------------------------------------------------ buddy: the face in the top bar that reacts to approvals and notifications
+    // Any program (Claude Code hooks, StruturaNotes, StruturaAI...) can drop a small text file "state|message|source" into %APPDATA%\Strutura\bus
+    // or run:  StruturaOS.exe --signal ask|ok|error|denied|clear "message"
+    static class Buddy
+    {
+        public static readonly string BusDir = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Strutura", "bus");
+        static FileSystemWatcher fsw; static Dispatcher ui; public static List<string> History = new List<string>();
+
+        public static void Start()
+        {
+            try
+            {
+                ui = Dispatcher.CurrentDispatcher; Directory.CreateDirectory(BusDir);
+                foreach (string f in Directory.GetFiles(BusDir, "*.sig")) { try { File.Delete(f); } catch { } } // old signals are stale
+                fsw = new FileSystemWatcher(BusDir, "*.sig"); fsw.NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite;
+                fsw.Created += Got; fsw.Renamed += Got; fsw.EnableRaisingEvents = true;
+            }
+            catch (Exception ex) { Program.LogError("buddy start " + ex.Message); }
+        }
+        static void Got(object o, FileSystemEventArgs e)
+        {
+            string text = null;
+            for (int i = 0; i < 6 && text == null; i++) { try { text = File.ReadAllText(e.FullPath, Encoding.UTF8); File.Delete(e.FullPath); } catch { Thread.Sleep(40); } }
+            if (text == null) return; string[] p = text.Trim().Split(new char[] { '|' }, 3);
+            string st = p[0].Trim().ToLowerInvariant(), m = p.Length > 1 ? p[1].Trim() : "", src = p.Length > 2 ? p[2].Trim() : "";
+            ui.BeginInvoke(new Action(delegate { Signal(st, m, src); }));
+        }
+        public static string DefaultText(string st) { return st == "ask" ? "Waiting for your approval" : st == "ok" ? "Done" : st == "error" ? "Something went wrong" : st == "denied" ? "Denied" : ""; }
+        public static void Signal(string st, string m, string src)
+        {
+            try
+            {
+                if (Sh.Disabled || Sh.Snapshot || Sh.Bar == null) return;
+                if (st == "clear" || st == "idle") { Sh.Bar.SetBuddy("idle", ""); return; }
+                if (st != "ask" && st != "ok" && st != "error" && st != "denied") return;
+                if (m.Length == 0) m = DefaultText(st); if (m.Length > 160) m = m.Substring(0, 160);
+                string mark = st == "ask" ? "?" : st == "ok" ? "✓" : "✕";
+                History.Insert(0, mark + "  " + DateTime.Now.ToString("HH:mm") + "  " + (src.Length > 0 && src != "cli" ? src + ": " : "") + m); if (History.Count > 12) History.RemoveAt(12);
+                Sh.Bar.SetBuddy(st, m);
+            }
+            catch (Exception ex) { Program.LogError("buddy " + ex.Message); }
+        }
+        static Shapes.Path P(string d, Brush stroke, double w) { return new Shapes.Path { Data = Geometry.Parse(d), Stroke = stroke, StrokeThickness = w, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round }; }
+        static Shapes.Ellipse E(double x, double y, double w, double h, Brush f) { Shapes.Ellipse e = new Shapes.Ellipse { Width = w, Height = h, Fill = f }; Canvas.SetLeft(e, x); Canvas.SetTop(e, y); return e; }
+        // draws the face on a 30x30 canvas
+        public static void Draw(Canvas face, string st)
+        {
+            Color c = st == "ok" ? Color.FromRgb(0x4A, 0xDE, 0x80) : st == "ask" ? Color.FromRgb(0xFF, 0xB0, 0x20) : st == "idle" ? Color.FromRgb(0x8E, 0x8E, 0x9A) : Color.FromRgb(0xF8, 0x71, 0x71);
+            Brush body = new SolidColorBrush(c), ink = new SolidColorBrush(Color.FromRgb(0x1C, 0x1C, 0x22));
+            face.Children.Clear(); face.Children.Add(E(0, 0, 30, 30, body));
+            if (st == "ok") { face.Children.Add(E(8, 9, 4, 5, ink)); face.Children.Add(E(18, 9, 4, 5, ink)); face.Children.Add(P("M8,18 Q15,26 22,18", ink, 2)); }
+            else if (st == "ask") { face.Children.Add(E(7, 8, 6, 8, ink)); face.Children.Add(E(17, 8, 6, 8, ink)); face.Children.Add(E(12.5, 19, 5, 6, ink)); }
+            else if (st == "idle") { face.Children.Add(P("M7,13 L13,13", ink, 2)); face.Children.Add(P("M17,13 L23,13", ink, 2)); face.Children.Add(P("M10,20 Q15,23 20,20", ink, 2)); }
+            else if (st == "error") { face.Children.Add(P("M7,8 L13,14 M13,8 L7,14", ink, 2)); face.Children.Add(P("M17,8 L23,14 M23,8 L17,14", ink, 2)); face.Children.Add(P("M9,24 Q15,17 21,24", ink, 2)); }
+            else { face.Children.Add(P("M6,9 L13,12", ink, 2)); face.Children.Add(P("M24,9 L17,12", ink, 2)); face.Children.Add(E(8, 13, 4, 4, ink)); face.Children.Add(E(18, 13, 4, 4, ink)); face.Children.Add(P("M9,24 Q15,17 21,24", ink, 2)); }
+        }
+    }
+
     static class Program
     {
         static DispatcherTimer debounce, trim; static N.WinEventProc keep;
@@ -1928,6 +2010,7 @@ namespace StruturaOS
         {
             Cfg.Load();
             if (args.Contains("--restore")) { Taskbar.Restore(); return 0; }
+            if (args.Length >= 2 && args[0] == "--signal") { try { Directory.CreateDirectory(Buddy.BusDir); string tmp = System.IO.Path.Combine(Buddy.BusDir, Guid.NewGuid().ToString("N") + ".tmp"); File.WriteAllText(tmp, args[1] + "|" + (args.Length > 2 ? args[2].Replace("|", "/") : "") + "|" + (args.Length > 3 ? args[3] : "cli"), new UTF8Encoding(false)); File.Move(tmp, System.IO.Path.ChangeExtension(tmp, ".sig")); } catch { } return 0; }
             for (int q = 0; q < args.Length - 1; q++) if (args[q] == "--make-wallpaper") { new Application(); Wall.Make(args[q + 1], 1920, 1080); return 0; }
             for (int q = 0; q < args.Length - 1; q++) if (args[q] == "--make-icon") { new Application(); Logo.WriteIco(args[q + 1]); return 0; }
             string snap = null; for (int i = 0; i < args.Length - 1; i++) if (args[i] == "--snapshot") snap = args[i + 1];
@@ -1945,7 +2028,7 @@ namespace StruturaOS
 
             Sh.Bar = new Bar(); Sh.Dock = new Dock();
             Thread tw = new Thread(delegate () { while (turnOn.WaitOne()) app.Dispatcher.BeginInvoke(new Action(delegate { if (Sh.Disabled) Sh.SetEnabled(true); AppWin.ShowIt(); })); }); tw.IsBackground = true; tw.Start();
-            Sh.Bar.Show(); Sh.Dock.Start();
+            Sh.Bar.Show(); Sh.Dock.Start(); if (!Sh.Snapshot) Buddy.Start();
             if (Cfg.HideTaskbar && !Sh.Snapshot) Taskbar.Hide();
             if (!Sh.Snapshot) Tray.Add(Sh.Bar.Handle);
 
