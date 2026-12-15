@@ -524,9 +524,52 @@ namespace StruturaOS
             Registry.SetValue(k, "AppsUseLightTheme", nv, RegistryValueKind.DWord); Registry.SetValue(k, "SystemUsesLightTheme", nv, RegistryValueKind.DWord);
             IntPtr r; N.SendMessageTimeoutS(new IntPtr(0xFFFF), 0x1A, IntPtr.Zero, "ImmersiveColorSet", 2, 200, out r);
         }
+        // "C:\Program Files\WindowsApps\Claude_1.2.3.0_x64__abc\app\Claude.exe" -> "Claude_abc!Claude"
+        static string StoreAumid(string path)
+        {
+            try
+            {
+                System.Text.RegularExpressions.Match m = System.Text.RegularExpressions.Regex.Match(path ?? "", @"(?i)^(.*\\WindowsApps\\([^\\]+))\\(.+\.exe)$"); if (!m.Success) return null;
+                string[] parts = m.Groups[2].Value.Split('_'); if (parts.Length < 2) return null; string family = parts[0] + "_" + parts[parts.Length - 1];
+                string mf = System.IO.Path.Combine(m.Groups[1].Value, "AppxManifest.xml"); if (!File.Exists(mf)) return null; string rel = m.Groups[3].Value, first = null, hit = null;
+                foreach (System.Text.RegularExpressions.Match a in System.Text.RegularExpressions.Regex.Matches(File.ReadAllText(mf), @"<Application\b[^>]*>"))
+                {
+                    System.Text.RegularExpressions.Match id = System.Text.RegularExpressions.Regex.Match(a.Value, "\\bId=\"([^\"]+)\""), ex = System.Text.RegularExpressions.Regex.Match(a.Value, "Executable=\"([^\"]+)\"");
+                    if (!id.Success) continue; if (first == null) first = id.Groups[1].Value; if (ex.Success && string.Equals(ex.Groups[1].Value, rel, StringComparison.OrdinalIgnoreCase)) { hit = id.Groups[1].Value; break; }
+                }
+                string use = hit ?? first; return use == null ? null : family + "!" + use;
+            }
+            catch { return null; }
+        }
+        // apps that live in the tray keep their window hidden: bring it back instead of starting a second copy
+        public static bool RevealHidden(string exe)
+        {
+            try
+            {
+                string want = NormPkg(exe), name = System.IO.Path.GetFileNameWithoutExtension(exe); HashSet<uint> pids = new HashSet<uint>();
+                foreach (Process p in Process.GetProcessesByName(name)) { try { if (string.Equals(NormPkg(ExeCached((uint)p.Id)), want, StringComparison.OrdinalIgnoreCase)) pids.Add((uint)p.Id); } catch { } }
+                if (pids.Count == 0) return false; IntPtr found = IntPtr.Zero; long best = 0;
+                N.EnumWindows(delegate (IntPtr h, IntPtr _)
+                {
+                    if (N.IsWindowVisible(h) || N.GetWindow(h, 4) != IntPtr.Zero) return true; uint pid; N.GetWindowThreadProcessId(h, out pid); if (!pids.Contains(pid)) return true;
+                    StringBuilder t = new StringBuilder(256); N.GetWindowText(h, t, 256); if (t.Length == 0) return true; N.RECT r; N.GetWindowRect(h, out r); long area = (long)(r.R - r.L) * (r.B - r.T);
+                    if (r.R - r.L > 260 && r.B - r.T > 160 && area > best) { best = area; found = h; } return true;
+                }, IntPtr.Zero);
+                if (found == IntPtr.Zero) return false; N.ShowWindow(found, 9); N.ShowWindow(found, 5); N.Focus(found); return true;
+            }
+            catch { return false; }
+        }
         public static void Run(string file, string args)
         {
-            try { ProcessStartInfo p = new ProcessStartInfo(ResolveExe(file)); if (!string.IsNullOrEmpty(args)) p.Arguments = args; p.UseShellExecute = true; Process.Start(p); } catch { }
+            try
+            {
+                string aum = StoreAumid(ResolveExe(file));
+                if (aum != null) { Process.Start(new ProcessStartInfo("explorer.exe", "shell:AppsFolder\\" + aum) { UseShellExecute = true }); return; }
+                ProcessStartInfo p = new ProcessStartInfo(ResolveExe(file)); if (!string.IsNullOrEmpty(args)) p.Arguments = args; p.UseShellExecute = true;
+                string dir = null; try { if (file.Length > 3 && file[1] == ':' && File.Exists(file)) dir = System.IO.Path.GetDirectoryName(file); } catch { } if (dir != null) p.WorkingDirectory = dir;
+                Process.Start(p);
+            }
+            catch (Exception ex) { Program.LogError("run " + file + ": " + ex.Message); }
         }
         public static List<WinInfo> EnumWins()
         {
@@ -618,7 +661,7 @@ namespace StruturaOS
                 IntPtr fg = N.GetForegroundWindow(); WinInfo f = e.Wins.FirstOrDefault(delegate (WinInfo w) { return w.H == fg; });
                 if (f != null) N.ShowWindow(f.H, 6); else N.Focus(e.Wins[0].H); // native Windows minimize / restore animation
             }
-            else if (e.Path.Length > 0) { Dock.Bounce(e); Run(e.Path, e.Args); }
+            else if (e.Path.Length > 0) { if (e.Path[0] != 's' && RevealHidden(e.Path)) return; Dock.Bounce(e); Run(e.Path, e.Args); }
         }
         public static void Quit(Entry e) { foreach (WinInfo w in e.Wins) N.PostMessage(w.H, 0x10, IntPtr.Zero, IntPtr.Zero); }
         public static void PinEntry(Entry e) { string aum = e.Wins.Count > 0 ? Icons.Aumid(e.Wins[0].H) : ""; if (aum.Length > 0 && (e.Path.Length == 0 || e.Path.IndexOf("\\WindowsApps\\", StringComparison.OrdinalIgnoreCase) >= 0)) { Pin sp = new Pin(); sp.Name = e.Name; Icons.SaveLogo(e.Name, e.Path); sp.Path = "shell:AppsFolder\\" + aum; sp.Match = "aumid:" + aum; if (!Cfg.Pins.Any(delegate (Pin q) { return q.Path == sp.Path; })) { Cfg.Pins.Add(sp); Cfg.SavePins(); Dock.Refresh(true); } return; } if (Cfg.Pins.Any(delegate (Pin q) { return string.Equals(NormPkg(q.Path), NormPkg(e.Path), StringComparison.OrdinalIgnoreCase); })) return; Pin p = new Pin(); p.Name = e.Name; p.Path = e.Path; Cfg.Pins.Add(p); Cfg.SavePins(); Dock.Refresh(true); }
@@ -1640,7 +1683,7 @@ namespace StruturaOS
     // ------------------------------------------------------------------ updates straight from GitHub releases
     static class Updater
     {
-        public const string Ver = "0.1.5"; const string Repo = "Guii28/StruturaOS";
+        public const string Ver = "0.1.6"; const string Repo = "Guii28/StruturaOS";
         public static string Latest = "", Url = "", Sha = "", Msg = ""; public static bool Available, Busy;
         static string Stamp { get { return System.IO.Path.Combine(Cfg.Dir, "update-check.txt"); } }
         public static bool DueToday() { try { return !File.Exists(Stamp) || (DateTime.Now - File.GetLastWriteTime(Stamp)).TotalHours > 24; } catch { return true; } }
