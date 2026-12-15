@@ -248,6 +248,45 @@ namespace StruturaOS
             if (cache.TryGetValue(key, out s)) return s;
             s = Custom(name) ?? Builtin(name) ?? Plate(Shell(path), name); cache[key] = s; return s;
         }
+        [ComImport, Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        interface IPropertyStore { [PreserveSig] int GetCount(out uint c); [PreserveSig] int GetAt(uint i, out PKEY k); [PreserveSig] int GetValue(ref PKEY k, out PROPVARIANT v); [PreserveSig] int SetValue(ref PKEY k, ref PROPVARIANT v); [PreserveSig] int Commit(); }
+        [StructLayout(LayoutKind.Sequential, Pack = 4)] struct PKEY { public Guid fmtid; public uint pid; }
+        [StructLayout(LayoutKind.Explicit, Size = 24)] struct PROPVARIANT { [FieldOffset(0)] public ushort vt; [FieldOffset(8)] public IntPtr p; }
+        [DllImport("shell32.dll")] static extern int SHGetPropertyStoreForWindow(IntPtr hwnd, ref Guid riid, out IPropertyStore ppv);
+        [DllImport("ole32.dll")] static extern int PropVariantClear(ref PROPVARIANT pv);
+        static Dictionary<long, string> aumidCache = new Dictionary<long, string>();
+        public static string Aumid(IntPtr h)
+        {
+            string r; if (aumidCache.TryGetValue(h.ToInt64(), out r)) return r; r = "";
+            try
+            {
+                Guid iid = new Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99"); IPropertyStore ps;
+                if (SHGetPropertyStoreForWindow(h, ref iid, out ps) == 0 && ps != null)
+                {
+                    PKEY k = new PKEY(); k.fmtid = new Guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3"); k.pid = 5; PROPVARIANT v;
+                    if (ps.GetValue(ref k, out v) == 0) { if (v.vt == 31 && v.p != IntPtr.Zero) r = Marshal.PtrToStringUni(v.p) ?? ""; PropVariantClear(ref v); }
+                    Marshal.ReleaseComObject(ps);
+                }
+            }
+            catch { }
+            if (aumidCache.Count > 400) aumidCache.Clear(); aumidCache[h.ToInt64()] = r; return r;
+        }
+        // icon for a running app: custom/builtin first, then the real logo (Store apps via their AppUserModelID), then the exe icon, then the window icon
+        public static ImageSource ForApp(string name, string exe, IntPtr h)
+        {
+            string key = "a|" + name + "|" + exe + "|" + (exe.Length == 0 ? h.ToInt64().ToString() : ""); ImageSource s;
+            if (cache.TryGetValue(key, out s)) return s;
+            s = Custom(name) ?? Builtin(name);
+            if (s == null)
+            {
+                BitmapSource b = null; bool store = exe.IndexOf("\\WindowsApps\\", StringComparison.OrdinalIgnoreCase) >= 0 || exe.Length == 0;
+                if (store) { string a = Aumid(h); if (a.Length > 0) b = Shell("shell:AppsFolder\\" + a); }
+                if (b == null && exe.Length > 0) b = Shell(exe);
+                if (b == null) b = FromWindow(h);
+                s = Plate(b, name);
+            }
+            cache[key] = s; return s;
+        }
         public static ImageSource ForWindow(IntPtr h, string name)
         {
             if (cache.Count > 300) cache.Clear(); string key = "w" + h.ToInt64(); ImageSource s;
@@ -496,6 +535,7 @@ namespace StruturaOS
         static bool Matches(Pin p, WinInfo w)
         {
             if (p.Path.Length > 2 && p.Path[1] == ':' && string.Equals(NormPkg(p.Path), NormPkg(w.Exe), StringComparison.OrdinalIgnoreCase)) return true;
+            if (p.Match.StartsWith("aumid:")) return string.Equals(Icons.Aumid(w.H), p.Match.Substring(6), StringComparison.OrdinalIgnoreCase);
             if (p.Match.Length > 0)
             {
                 if (w.Afh) return w.Title.IndexOf(p.Match, StringComparison.OrdinalIgnoreCase) >= 0;
@@ -520,7 +560,7 @@ namespace StruturaOS
                 if (!g.TryGetValue(key, out e))
                 {
                     e = new Entry(); e.Match = key; e.Path = w.Afh ? "" : w.Exe; e.Name = w.Afh ? w.Title : Friendly(w.Exe, w.Proc);
-                    e.Icon = w.Afh ? Icons.ForWindow(w.H, e.Name) : Icons.Get(e.Name, w.Exe);
+                    e.Icon = Icons.ForApp(e.Name, w.Afh ? "" : w.Exe, w.H);
                     g[key] = e; run.Add(e); if (!seen.Contains(key)) seen.Add(key);
                 }
                 e.Wins.Add(w);
@@ -551,7 +591,7 @@ namespace StruturaOS
             else if (e.Path.Length > 0) { Dock.Bounce(e); Run(e.Path, e.Args); }
         }
         public static void Quit(Entry e) { foreach (WinInfo w in e.Wins) N.PostMessage(w.H, 0x10, IntPtr.Zero, IntPtr.Zero); }
-        public static void PinEntry(Entry e) { if (Cfg.Pins.Any(delegate (Pin q) { return string.Equals(NormPkg(q.Path), NormPkg(e.Path), StringComparison.OrdinalIgnoreCase); })) return; Pin p = new Pin(); p.Name = e.Name; p.Path = e.Path; Cfg.Pins.Add(p); Cfg.SavePins(); Dock.Refresh(true); }
+        public static void PinEntry(Entry e) { string aum = e.Wins.Count > 0 ? Icons.Aumid(e.Wins[0].H) : ""; if (aum.Length > 0 && (e.Path.Length == 0 || e.Path.IndexOf("\\WindowsApps\\", StringComparison.OrdinalIgnoreCase) >= 0)) { Pin sp = new Pin(); sp.Name = e.Name; sp.Path = "shell:AppsFolder\\" + aum; sp.Match = "aumid:" + aum; if (!Cfg.Pins.Any(delegate (Pin q) { return q.Path == sp.Path; })) { Cfg.Pins.Add(sp); Cfg.SavePins(); Dock.Refresh(true); } return; } if (Cfg.Pins.Any(delegate (Pin q) { return string.Equals(NormPkg(q.Path), NormPkg(e.Path), StringComparison.OrdinalIgnoreCase); })) return; Pin p = new Pin(); p.Name = e.Name; p.Path = e.Path; Cfg.Pins.Add(p); Cfg.SavePins(); Dock.Refresh(true); }
         public static void UnpinEntry(Entry e) { Cfg.Pins.RemoveAll(delegate (Pin p) { return p.Name == e.Name && p.Path == e.Path; }); Cfg.SavePins(); Dock.Refresh(true); }
         public static void EntryMenu(Entry e, Point screenPx)
         {
@@ -1562,7 +1602,7 @@ namespace StruturaOS
     // ------------------------------------------------------------------ updates straight from GitHub releases
     static class Updater
     {
-        public const string Ver = "0.1.2"; const string Repo = "Guii28/StruturaOS";
+        public const string Ver = "0.1.3"; const string Repo = "Guii28/StruturaOS";
         public static string Latest = "", Url = "", Sha = "", Msg = ""; public static bool Available, Busy;
         static string Stamp { get { return System.IO.Path.Combine(Cfg.Dir, "update-check.txt"); } }
         public static bool DueToday() { try { return !File.Exists(Stamp) || (DateTime.Now - File.GetLastWriteTime(Stamp)).TotalHours > 24; } catch { return true; } }
