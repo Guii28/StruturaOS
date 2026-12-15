@@ -794,7 +794,7 @@ namespace StruturaOS
     {
         public IntPtr Handle;
         public SolidColorBrush Fg = new SolidColorBrush(Colors.White);
-        TextBlock appName, clock, batt, bMsg; Border appBtn, logoBtn, winBtn; StackPanel left; Canvas bFace = new Canvas { Width = 30, Height = 30 }; TranslateTransform bBob = new TranslateTransform(); DispatcherTimer bLife;
+        TextBlock appName, clock, batt, bMsg; Border appBtn, logoBtn, winBtn; StackPanel left; Canvas bFace = new Canvas { Width = 32, Height = 32 }; TranslateTransform bBob = new TranslateTransform(); DispatcherTimer bLife;
         const double H = 24;
         static readonly FontFamily Ui = new FontFamily("Segoe UI Variable Text, Segoe UI");
 
@@ -816,7 +816,7 @@ namespace StruturaOS
             foreach (string n in names) { string nn = n; Border b = null; b = Btn(Txt(n, FontWeights.Normal), delegate { TopMenu(nn, b); }, 10); left.Children.Add(b); if (n == "Window") winBtn = b; }
 
             Buddy.Draw(bFace, "idle"); bFace.RenderTransform = bBob; bMsg = Txt("", FontWeights.Normal); bMsg.Margin = new Thickness(6, 0, 0, 0); bMsg.MaxWidth = 280; bMsg.TextTrimming = TextTrimming.CharacterEllipsis;
-            StackPanel bp0 = new StackPanel { Orientation = Orientation.Horizontal }; bp0.Children.Add(new Viewbox { Width = 17, Height = 17, Child = bFace }); bp0.Children.Add(bMsg);
+            StackPanel bp0 = new StackPanel { Orientation = Orientation.Horizontal }; bp0.Children.Add(new Viewbox { Width = 20, Height = 20, Child = bFace }); bp0.Children.Add(bMsg);
             StackPanel mid = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
             mid.Children.Add(Btn(bp0, delegate { BuddyMenu(); }, 7)); root.Children.Add(mid);
             bLife = new DispatcherTimer(); bLife.Tick += delegate { bLife.Stop(); SetBuddy("idle", ""); };
@@ -836,7 +836,7 @@ namespace StruturaOS
             {
                 Buddy.Draw(bFace, st); bMsg.Text = text; bBob.BeginAnimation(TranslateTransform.YProperty, null); bLife.Stop();
                 if (st == "ask") bBob.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(0, -4, TimeSpan.FromMilliseconds(450)) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever, EasingFunction = new SineEase() });
-                if (st != "idle") { bLife.Interval = TimeSpan.FromSeconds(st == "ask" ? 600 : st == "ok" ? 8 : 15); bLife.Start(); }
+                if (st != "idle") { bLife.Interval = TimeSpan.FromSeconds(st == "ask" ? 600 : st == "work" ? 900 : st == "ok" ? 8 : 15); bLife.Start(); }
                 Program.TrimSoon();
             }
             catch (Exception ex) { Program.LogError("setbuddy " + ex.Message); }
@@ -1711,7 +1711,7 @@ namespace StruturaOS
     // ------------------------------------------------------------------ updates straight from GitHub releases
     static class Updater
     {
-        public const string Ver = "0.3.1"; const string Repo = "Guii28/StruturaOS";
+        public const string Ver = "0.4.0"; const string Repo = "Guii28/StruturaOS";
         public static string Latest = "", Url = "", Sha = "", Msg = ""; public static bool Available, Busy;
         static string Stamp { get { return System.IO.Path.Combine(Cfg.Dir, "update-check.txt"); } }
         public static bool DueToday() { try { return !File.Exists(Stamp) || (DateTime.Now - File.GetLastWriteTime(Stamp)).TotalHours > 24; } catch { return true; } }
@@ -1947,34 +1947,44 @@ namespace StruturaOS
             string st = p[0].Trim().ToLowerInvariant(), m = p.Length > 1 ? p[1].Trim() : "", src = p.Length > 2 ? p[2].Trim() : "";
             ui.BeginInvoke(new Action(delegate { Signal(st, m, src); }));
         }
-        public static string DefaultText(string st) { return st == "ask" ? "Waiting for your approval" : st == "ok" ? "Done" : st == "error" ? "Something went wrong" : st == "denied" ? "Denied" : ""; }
+        public static string DefaultText(string st) { return st == "work" ? "Working…" : st == "ask" ? "Waiting for your approval" : st == "ok" ? "Done" : st == "error" ? "Something went wrong" : st == "denied" ? "Denied" : ""; }
         public static void Signal(string st, string m, string src)
         {
             try
             {
                 if (Sh.Disabled || Sh.Snapshot || Sh.Bar == null) return;
                 if (st == "clear" || st == "idle") { Sh.Bar.SetBuddy("idle", ""); return; }
-                if (st != "ask" && st != "ok" && st != "error" && st != "denied") return;
+                if (st != "ask" && st != "ok" && st != "error" && st != "denied" && st != "work") return;
                 if (m.Length == 0) m = DefaultText(st); if (m.Length > 160) m = m.Substring(0, 160);
                 string mark = st == "ask" ? "?" : st == "ok" ? "✓" : "✕";
-                History.Insert(0, mark + "  " + DateTime.Now.ToString("HH:mm") + "  " + (src.Length > 0 && src != "cli" ? src + ": " : "") + m); if (History.Count > 12) History.RemoveAt(12);
+                if (st != "work") History.Insert(0, mark + "  " + DateTime.Now.ToString("HH:mm") + "  " + (src.Length > 0 && src != "cli" ? src + ": " : "") + m); if (History.Count > 12) History.RemoveAt(12);
                 Sh.Bar.SetBuddy(st, m);
             }
             catch (Exception ex) { Program.LogError("buddy " + ex.Message); }
         }
         static Shapes.Path P(string d, Brush stroke, double w) { return new Shapes.Path { Data = Geometry.Parse(d), Stroke = stroke, StrokeThickness = w, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round }; }
         static Shapes.Ellipse E(double x, double y, double w, double h, Brush f) { Shapes.Ellipse e = new Shapes.Ellipse { Width = w, Height = h, Fill = f }; Canvas.SetLeft(e, x); Canvas.SetTop(e, y); return e; }
-        // draws the face on a 30x30 canvas
-        public static void Draw(Canvas face, string st)
+        // draws the note-page mascot on a 32x32 canvas
+        public static void Draw(Canvas c, string st)
         {
-            Color c = st == "ok" ? Color.FromRgb(0x4A, 0xDE, 0x80) : st == "ask" ? Color.FromRgb(0xFF, 0xB0, 0x20) : st == "idle" ? Color.FromRgb(0x8E, 0x8E, 0x9A) : Color.FromRgb(0xF8, 0x71, 0x71);
-            Brush body = new SolidColorBrush(c), ink = new SolidColorBrush(Color.FromRgb(0x1C, 0x1C, 0x22));
-            face.Children.Clear(); face.Children.Add(E(0, 0, 30, 30, body));
-            if (st == "ok") { face.Children.Add(E(8, 9, 4, 5, ink)); face.Children.Add(E(18, 9, 4, 5, ink)); face.Children.Add(P("M8,18 Q15,26 22,18", ink, 2)); }
-            else if (st == "ask") { face.Children.Add(E(7, 8, 6, 8, ink)); face.Children.Add(E(17, 8, 6, 8, ink)); face.Children.Add(E(12.5, 19, 5, 6, ink)); }
-            else if (st == "idle") { face.Children.Add(P("M7,13 L13,13", ink, 2)); face.Children.Add(P("M17,13 L23,13", ink, 2)); face.Children.Add(P("M10,20 Q15,23 20,20", ink, 2)); }
-            else if (st == "error") { face.Children.Add(P("M7,8 L13,14 M13,8 L7,14", ink, 2)); face.Children.Add(P("M17,8 L23,14 M23,8 L17,14", ink, 2)); face.Children.Add(P("M9,24 Q15,17 21,24", ink, 2)); }
-            else { face.Children.Add(P("M6,9 L13,12", ink, 2)); face.Children.Add(P("M24,9 L17,12", ink, 2)); face.Children.Add(E(8, 13, 4, 4, ink)); face.Children.Add(E(18, 13, 4, 4, ink)); face.Children.Add(P("M9,24 Q15,17 21,24", ink, 2)); }
+            c.Children.Clear();
+            Color acc = st == "ask" ? Color.FromRgb(0xFF, 0x9F, 0x0A) : st == "ok" ? Color.FromRgb(0x30, 0xD1, 0x58) : st == "work" ? Color.FromRgb(0x0A, 0x84, 0xFF) : Color.FromRgb(0xFF, 0x45, 0x3A);
+            Brush ink = new SolidColorBrush(Color.FromRgb(0x2C, 0x2C, 0x2E)), white = Brushes.White;
+            LinearGradientBrush paper = new LinearGradientBrush(Color.FromRgb(0xFF, 0xFF, 0xFF), Color.FromRgb(0xD9, 0xD9, 0xE1), 90);
+            c.Children.Add(new Shapes.Path { Data = Geometry.Parse("M9,3 L21,3 Q26,3 26,8 L26,22 L20,29 L9,29 Q4,29 4,24 L4,8 Q4,3 9,3 Z"), Fill = paper, Stroke = new SolidColorBrush(Color.FromArgb(70, 0, 0, 0)), StrokeThickness = 0.8 });
+            c.Children.Add(new Shapes.Path { Data = Geometry.Parse("M20,29 L26,22 L20,22 Z"), Fill = new SolidColorBrush(Color.FromRgb(0xB9, 0xB9, 0xC4)) });
+            if (st == "idle") { c.Children.Add(E(9.4, 11.4, 3.2, 3.8, ink)); c.Children.Add(E(17.4, 11.4, 3.2, 3.8, ink)); c.Children.Add(P("M11.5,18.5 Q15,22 18.5,18.5", ink, 1.6)); }
+            else if (st == "work") { c.Children.Add(P("M9.5,13 L12.5,13", ink, 1.8)); c.Children.Add(P("M17.5,13 L20.5,13", ink, 1.8)); c.Children.Add(P("M12.5,19.5 L17.5,19.5", ink, 1.6)); }
+            else if (st == "ask") { c.Children.Add(E(8.8, 10, 4, 5.2, ink)); c.Children.Add(E(17.2, 10, 4, 5.2, ink)); c.Children.Add(E(13.4, 18.2, 3.2, 3.8, ink)); }
+            else if (st == "ok") { c.Children.Add(P("M9.3,14 Q11,10.8 12.7,14", ink, 1.7)); c.Children.Add(P("M17.3,14 Q19,10.8 20.7,14", ink, 1.7)); c.Children.Add(P("M11,18 Q15,23.5 19,18", ink, 1.7)); }
+            else { c.Children.Add(P("M8.6,9.4 L13,11.6", ink, 1.6)); c.Children.Add(P("M21.4,9.4 L17,11.6", ink, 1.6)); c.Children.Add(E(9.6, 12.6, 3.2, 3.4, ink)); c.Children.Add(E(17.2, 12.6, 3.2, 3.4, ink)); c.Children.Add(P("M11.5,21.2 Q15,17.6 18.5,21.2", ink, 1.6)); }
+            if (st == "idle") return;
+            c.Children.Add(new Shapes.Ellipse { Width = 11, Height = 11, Fill = new SolidColorBrush(acc), Stroke = new SolidColorBrush(Color.FromRgb(0x1C, 0x1C, 0x22)), StrokeThickness = 1.2, Margin = new Thickness(0) });
+            Shapes.Ellipse badge = (Shapes.Ellipse)c.Children[c.Children.Count - 1]; Canvas.SetLeft(badge, 20); Canvas.SetTop(badge, 1);
+            if (st == "ask") c.Children.Add(P("M25.5,3.6 L25.5,6.5 L27.6,7.7", white, 1.3));
+            else if (st == "ok") c.Children.Add(P("M23,6.7 L24.9,8.6 L28.2,4.8", white, 1.5));
+            else if (st == "work") { c.Children.Add(E(22.2, 5.6, 1.7, 1.7, white)); c.Children.Add(E(24.7, 5.6, 1.7, 1.7, white)); c.Children.Add(E(27.2, 5.6, 1.7, 1.7, white)); }
+            else { c.Children.Add(P("M25.5,3.6 L25.5,7", white, 1.5)); c.Children.Add(E(24.8, 8.2, 1.5, 1.5, white)); }
         }
     }
 

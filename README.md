@@ -79,6 +79,7 @@ StruturaOS hides the Windows taskbar while it runs and restores it when you quit
 The top bar has a small face next to the system icons. Any program can make it react:
 
 ```
+StruturaOS.exe --signal work   "Claude is working"
 StruturaOS.exe --signal ask    "Claude wants to run a command"
 StruturaOS.exe --signal ok     "Task finished"
 StruturaOS.exe --signal error  "Something went wrong"
