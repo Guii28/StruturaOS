@@ -601,8 +601,18 @@ namespace StruturaOS
                 if (string.IsNullOrEmpty(path) || path.Length < 3 || path[1] != ':' || File.Exists(path) || Directory.Exists(path)) return path;
                 System.Text.RegularExpressions.Match m = System.Text.RegularExpressions.Regex.Match(path, @"(?i)^(.*\\WindowsApps\\)([^\\_]+)_[0-9.]+_([^\\]*)(\\.*)$");
                 if (!m.Success) return path;
-                string[] dirs = Directory.GetDirectories(m.Groups[1].Value, m.Groups[2].Value + "_*_" + m.Groups[3].Value);
-                Array.Sort(dirs); for (int i = dirs.Length - 1; i >= 0; i--) { string c = dirs[i] + m.Groups[4].Value; if (File.Exists(c)) return c; }
+                string name = m.Groups[2].Value, pub = m.Groups[3].Value, rest = m.Groups[4].Value, best = null; Version top = null;
+                using (RegistryKey repo = Registry.CurrentUser.OpenSubKey(@"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages"))
+                {
+                    if (repo == null) return path;
+                    foreach (string full in repo.GetSubKeyNames())
+                    {
+                        if (!full.StartsWith(name + "_", StringComparison.OrdinalIgnoreCase) || !full.EndsWith("_" + pub, StringComparison.OrdinalIgnoreCase)) continue;
+                        Version v; if (!Version.TryParse(full.Split('_')[1], out v) || (top != null && v <= top)) continue;
+                        using (RegistryKey k = repo.OpenSubKey(full)) { string root = k == null ? null : k.GetValue("PackageRootFolder") as string; if (root != null && File.Exists(root + rest)) { best = root + rest; top = v; } }
+                    }
+                }
+                if (best != null) return best;
             }
             catch { }
             return path;
@@ -625,7 +635,7 @@ namespace StruturaOS
             {
                 Entry e = new Entry(); e.Name = p.Name; e.Path = p.Path; e.Args = p.Args; e.Match = p.Match; e.Pinned = true; e.P = p;
                 foreach (WinInfo w in wins) if (!used.Contains(w.H) && Matches(p, w)) { e.Wins.Add(w); used.Add(w.H); }
-                e.Icon = Icons.Get(p.Name, p.Path); res.Add(e);
+                e.Icon = Icons.Get(p.Name, ResolveExe(p.Path)); res.Add(e);
             }
             Dictionary<string, Entry> g = new Dictionary<string, Entry>(); List<Entry> run = new List<Entry>();
             foreach (WinInfo w in wins)
@@ -1711,7 +1721,7 @@ namespace StruturaOS
     // ------------------------------------------------------------------ updates straight from GitHub releases
     static class Updater
     {
-        public const string Ver = "0.4.0"; const string Repo = "Guii28/StruturaOS";
+        public const string Ver = "0.4.1"; const string Repo = "Guii28/StruturaOS";
         public static string Latest = "", Url = "", Sha = "", Msg = ""; public static bool Available, Busy;
         static string Stamp { get { return System.IO.Path.Combine(Cfg.Dir, "update-check.txt"); } }
         public static bool DueToday() { try { return !File.Exists(Stamp) || (DateTime.Now - File.GetLastWriteTime(Stamp)).TotalHours > 24; } catch { return true; } }
