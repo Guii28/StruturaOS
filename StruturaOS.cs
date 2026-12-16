@@ -548,12 +548,14 @@ namespace StruturaOS
         {
             try
             {
+                if (exe.IndexOf("\\WindowsApps\\", StringComparison.OrdinalIgnoreCase) >= 0) return false;
                 string want = NormPkg(exe), name = System.IO.Path.GetFileNameWithoutExtension(exe); if (name.Equals("explorer", StringComparison.OrdinalIgnoreCase) || name.Equals("ApplicationFrameHost", StringComparison.OrdinalIgnoreCase) || name.Equals("svchost", StringComparison.OrdinalIgnoreCase)) return false; HashSet<uint> pids = new HashSet<uint>();
                 foreach (Process p in Process.GetProcessesByName(name)) { try { if (string.Equals(NormPkg(ExeCached((uint)p.Id)), want, StringComparison.OrdinalIgnoreCase)) pids.Add((uint)p.Id); } catch { } }
                 if (pids.Count == 0) return false; IntPtr found = IntPtr.Zero; long best = 0;
                 N.EnumWindows(delegate (IntPtr h, IntPtr _)
                 {
                     if (N.IsWindowVisible(h) || N.GetWindow(h, 4) != IntPtr.Zero || (N.Style(h, -20) & 0x80) != 0) return true; uint pid; N.GetWindowThreadProcessId(h, out pid); if (!pids.Contains(pid)) return true;
+                    StringBuilder cn = new StringBuilder(64); N.GetClassName(h, cn, 64); if (cn.ToString().StartsWith("Chrome_WidgetWin")) return true;
                     StringBuilder t = new StringBuilder(256); N.GetWindowText(h, t, 256); if (t.Length == 0) return true; N.RECT r; N.GetWindowRect(h, out r); long area = (long)(r.R - r.L) * (r.B - r.T);
                     if (r.R - r.L > 260 && r.B - r.T > 160 && r.R > -5000 && r.L < 20000 && area > best) { best = area; found = h; } return true;
                 }, IntPtr.Zero);
@@ -1721,7 +1723,7 @@ namespace StruturaOS
     // ------------------------------------------------------------------ updates straight from GitHub releases
     static class Updater
     {
-        public const string Ver = "0.4.1"; const string Repo = "Guii28/StruturaOS";
+        public const string Ver = "0.4.2"; const string Repo = "Guii28/StruturaOS";
         public static string Latest = "", Url = "", Sha = "", Msg = ""; public static bool Available, Busy;
         static string Stamp { get { return System.IO.Path.Combine(Cfg.Dir, "update-check.txt"); } }
         public static bool DueToday() { try { return !File.Exists(Stamp) || (DateTime.Now - File.GetLastWriteTime(Stamp)).TotalHours > 24; } catch { return true; } }
