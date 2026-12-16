@@ -1,4 +1,4 @@
-﻿# StruturaOS
+# StruturaOS
 
 A tiny, native **macOS-style shell for Windows 10/11**: a top menu bar, a glass Dock and Spotlight.
 Written as a single C# file and compiled with the compiler that ships with Windows (no SDK, no injection, no drivers).
@@ -88,3 +88,9 @@ StruturaOS.exe --signal clear
 ```
 
 Or drop a text file `state|message|source` with the `.sig` extension into `%APPDATA%\Strutura\bus`. Click the face to see the last notifications. The folder is shared on purpose, so StruturaNotes and StruturaAI can use the same face later; each app still works alone.
+
+## Wallpaper
+
+StruturaOS looks best with its wallpaper. Download [StruturaOS Wallpaper](wallpaper/StruturaOS-Wallpaper.png), right-click the file and choose *Set as desktop background*.
+
+![StruturaOS Wallpaper](wallpaper/StruturaOS-Wallpaper.png)
