@@ -1489,7 +1489,7 @@ namespace StruturaOS
                 string ql = q.ToLower();
                 var found = index.Where(delegate (Hit h) { return h.Name.ToLower().Contains(ql); }).OrderBy(delegate (Hit h) { return h.Name.ToLower().StartsWith(ql) ? 0 : 1; }).ThenBy(delegate (Hit h) { return h.Name.Length; }).Take(6);
                 hits.AddRange(found);
-                Hit w = new Hit(); w.Name = "Search the web for â€œ" + q + "â€"; w.Kind = "Web"; w.Target = "https://www.google.com/search?q=" + Uri.EscapeDataString(q); hits.Add(w);
+                Hit w = new Hit(); w.Name = "Search the web for \u201C" + q + "\u201D"; w.Kind = "Web"; w.Target = "https://www.google.com/search?q=" + Uri.EscapeDataString(q); hits.Add(w);
             }
             Draw();
         }
@@ -1723,7 +1723,7 @@ namespace StruturaOS
     // ------------------------------------------------------------------ updates straight from GitHub releases
     static class Updater
     {
-        public const string Ver = "0.4.2"; const string Repo = "Guii28/StruturaOS";
+        public const string Ver = "0.4.3"; const string Repo = "Guii28/StruturaOS";
         public static string Latest = "", Url = "", Sha = "", Msg = ""; public static bool Available, Busy;
         static string Stamp { get { return System.IO.Path.Combine(Cfg.Dir, "update-check.txt"); } }
         public static bool DueToday() { try { return !File.Exists(Stamp) || (DateTime.Now - File.GetLastWriteTime(Stamp)).TotalHours > 24; } catch { return true; } }

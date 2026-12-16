@@ -18,7 +18,7 @@ namespace StruturaSetup
 {
     static class Program
     {
-        public const string Ver = "0.4.2";
+        public const string Ver = "0.4.3";
         const string UKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\StruturaOS", RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool MoveFileEx(string a, string b, int flags);
 
@@ -132,7 +132,7 @@ namespace StruturaSetup
             go.Click += delegate
             {
                 if (go.Content.ToString() == "Close") { Close(); return; }
-                go.IsEnabled = false; msg.Text = "Installingâ€¦";
+                go.IsEnabled = false; msg.Text = "Installing\u2026";
                 try { Program.Install(dir, auto.IsChecked == true, desk.IsChecked == true, run.IsChecked == true); msg.Text = "StruturaOS is installed. To remove it: Settings > Apps > Installed apps > StruturaOS > Uninstall."; go.Content = "Close"; }
                 catch (Exception ex) { msg.Text = "Could not install: " + ex.Message; go.Content = "Close"; }
                 go.IsEnabled = true;

@@ -6,11 +6,52 @@ Idle cost: a few MB of RAM and ~0% CPU.
 
 Created by Guilherme José Taborda ([@guijtaborda](https://instagram.com/guijtaborda) on Instagram). MIT licensed.
 
-<p align="center"><img src="docs/dock.png" alt="Dock" width="520"></p>
+![StruturaOS desktop](docs/showcase/01-desktop.png)
 
-| Control panel | App window |
+## Tour
+
+### Dock
+Magnification with names, running indicators, and a right-click menu to open, pin or remove.
+
+![Dock magnification](docs/showcase/02-dock-zoom.png)
+
+<img src="docs/showcase/03-dock-menu.png" alt="Dock right-click menu" width="600">
+
+### Top bar and logo menu
+<img src="docs/showcase/04-logo-menu.png" alt="Logo menu" width="420">
+
+### Control panel
+Wi-Fi, Bluetooth, airplane mode, dark mode, night light, focus, brightness, volume, screenshot, Task Manager, lock.
+
+<img src="docs/showcase/05-control-panel.png" alt="Control panel" width="420">
+
+### Running and background apps
+See what is using memory and close it.
+
+<img src="docs/showcase/06-running-apps.png" alt="Running apps panel" width="440">
+
+### Spotlight
+Click the magnifier in the top bar, or press `Alt+Space` (if another launcher already owns that shortcut, use the magnifier).
+
+<img src="docs/showcase/07-spotlight.png" alt="Spotlight" width="720">
+
+### Status face
+A small note-page character in the middle of the top bar: rest, working, waiting for your approval, done, blocked.
+
+<img src="docs/showcase/08-face-states.png" alt="Face states" width="520">
+
+Click it to see the latest notifications.
+
+<img src="docs/showcase/09-notifications.png" alt="Notification history" width="600">
+
+### Settings app
+| Overview | Dock |
 | --- | --- |
-| <img src="docs/control-panel.png" width="300"> | <img src="docs/app-overview.png" width="440"> |
+| <img src="docs/showcase/10-settings-overview.png" width="420"> | <img src="docs/showcase/11-settings-dock.png" width="420"> |
+
+| System | About |
+| --- | --- |
+| <img src="docs/showcase/12-settings-system.png" width="420"> | <img src="docs/showcase/13-settings-about.png" width="420"> |
 
 ## Tiny on purpose
 
@@ -18,8 +59,8 @@ Measured on Windows 11 with the Dock, top bar and Spotlight running:
 
 | | |
 | --- | --- |
-| Executable | ~143 KB (a single C# file, no runtime to install) |
-| RAM at idle | **~4 MB** working set (it trims itself after every burst of activity) |
+| Executable | ~160 KB (a single C# file, no runtime to install) |
+| RAM at idle | **~4 MB** working set right after it trims itself; 13-35 MB measured during normal use |
 | RAM with the settings window open | ~23-29 MB |
 | CPU at idle | **~0%** (nothing runs on a timer while you are not touching it) |
 
@@ -30,7 +71,8 @@ How it stays small: the Dock is one transparent window with pre-rendered icon bi
 - **Top bar:** logo menu, active app menu (Hide / Zoom / Close / Quit), window list, battery, clock, running/background apps panel.
 - **Control panel:** brightness, volume, Wi-Fi, Bluetooth, dark/light, night light, screenshot, lock.
 - **Dock:** one transparent window with wallpaper-vibrancy glass, magnification, window previews on hover, running indicators, pin anything (apps, files, folders, links), drag to reorder or remove, drop files on an icon to open them, drop on Trash to recycle, middle-click to launch/close, auto-hide, 5 sizes.
-- **Spotlight:** `Alt+Space` for apps, quick maths and web search.
+- **Spotlight:** `Alt+Space` or the magnifier icon for apps, quick maths and web search.
+- **Status face:** notifications and approval state for Claude Code or any program.
 - **App window:** sidebar settings app (shows in Task Manager), on/off switch, start with Windows.
 - Uses the native Windows minimize/restore animations.
 
@@ -76,7 +118,7 @@ StruturaOS hides the Windows taskbar while it runs and restores it when you quit
 
 ## Status face (notifications and approvals)
 
-The top bar has a small face next to the system icons. Any program can make it react:
+The top bar has a small face in the middle. Any program can make it react:
 
 ```
 StruturaOS.exe --signal work   "Claude is working"
