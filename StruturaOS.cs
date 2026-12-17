@@ -52,6 +52,7 @@ namespace StruturaOS
         [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr h, uint cmd);
         [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
         [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+        [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr h);
         [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int cmd);
         [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] struct SHFO { public IntPtr hwnd; public uint func; public string from, to; public ushort flags; public bool aborted; public IntPtr maps; public string title; }
         [DllImport("shell32.dll", CharSet = CharSet.Unicode)] static extern int SHFileOperation(ref SHFO op);
@@ -776,6 +777,13 @@ namespace StruturaOS
         {
             if (Dock != null) Dock.HidePreviewNow();
             if (e.Trash) { Run("shell:RecycleBinFolder", ""); return; }
+            // windows that died or were replaced (Chromium browsers recreate theirs): drop them and look for the app's current window now
+            if (e.Wins.Count > 0) e.Wins.RemoveAll(delegate (WinInfo w) { return !N.IsWindow(w.H) || (!N.IsWindowVisible(w.H) && !N.IsIconic(w.H)); });
+            if (e.Wins.Count == 0 && e.Path.Length > 2 && e.Path[1] == ':')
+            {
+                IntPtr cur = LiveWindow(e.Path);
+                if (cur != IntPtr.Zero) { N.Focus(cur); Program.Poke(); return; }
+            }
             if (e.Wins.Count > 0)
             {
                 IntPtr fg = N.GetForegroundWindow(); WinInfo f = e.Wins.FirstOrDefault(delegate (WinInfo w) { return w.H == fg; });
@@ -796,6 +804,19 @@ namespace StruturaOS
                 }
                 Dock.Bounce(e); Run(e.Path, e.Args);
             }
+        }
+        static IntPtr LiveWindow(string exe)
+        {
+            HashSet<uint> pids = new HashSet<uint>(); string want = NormPkg(exe);
+            try { foreach (Process p in Process.GetProcessesByName(System.IO.Path.GetFileNameWithoutExtension(exe))) { try { if (string.Equals(NormPkg(ExeCached((uint)p.Id)), want, StringComparison.OrdinalIgnoreCase)) pids.Add((uint)p.Id); } catch { } } } catch { }
+            if (pids.Count == 0) return IntPtr.Zero; IntPtr found = IntPtr.Zero;
+            N.EnumWindows(delegate (IntPtr h, IntPtr _)
+            {
+                if (!N.IsWindowVisible(h) || N.GetWindow(h, 4) != IntPtr.Zero || (N.Style(h, -20) & 0x80) != 0) return true;
+                uint pid; N.GetWindowThreadProcessId(h, out pid); if (!pids.Contains(pid)) return true;
+                if (N.GetWindowTextLength(h) == 0) return true; found = h; return false; // topmost in z-order first
+            }, IntPtr.Zero);
+            return found;
         }
         public static void Quit(Entry e) { foreach (WinInfo w in e.Wins) N.PostMessage(w.H, 0x10, IntPtr.Zero, IntPtr.Zero); }
         public static void PinEntry(Entry e) { string aum = e.Wins.Count > 0 ? Icons.Aumid(e.Wins[0].H) : ""; if (aum.Length > 0 && (e.Path.Length == 0 || e.Path.IndexOf("\\WindowsApps\\", StringComparison.OrdinalIgnoreCase) >= 0)) { Pin sp = new Pin(); sp.Name = e.Name; Icons.SaveLogo(e.Name, e.Path); sp.Path = "shell:AppsFolder\\" + aum; sp.Match = "aumid:" + aum; if (!Cfg.Pins.Any(delegate (Pin q) { return q.Path == sp.Path; })) { Cfg.Pins.Add(sp); Cfg.SavePins(); Dock.Refresh(true); } return; } if (Cfg.Pins.Any(delegate (Pin q) { return string.Equals(NormPkg(q.Path), NormPkg(e.Path), StringComparison.OrdinalIgnoreCase); })) return; Pin p = new Pin(); p.Name = e.Name; p.Path = e.Path; Cfg.Pins.Add(p); Cfg.SavePins(); Dock.Refresh(true); }
@@ -1842,7 +1863,7 @@ namespace StruturaOS
     // ------------------------------------------------------------------ updates straight from GitHub releases
     static class Updater
     {
-        public const string Ver = "0.4.5"; const string Repo = "Guii28/StruturaOS";
+        public const string Ver = "0.4.6"; const string Repo = "Guii28/StruturaOS";
         public static string Latest = "", Url = "", Sha = "", Msg = ""; public static bool Available, Busy;
         static string Stamp { get { return System.IO.Path.Combine(Cfg.Dir, "update-check.txt"); } }
         public static bool DueToday() { try { return !File.Exists(Stamp) || (DateTime.Now - File.GetLastWriteTime(Stamp)).TotalHours > 24; } catch { return true; } }
