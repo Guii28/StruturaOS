@@ -116,11 +116,22 @@ namespace StruturaOS
         [DllImport("user32.dll")] public static extern bool SystemParametersInfo(uint a, uint b, out RECT r, uint c);
         public static bool IsTopmost(IntPtr h) { return ((long)GetLongPtr(h, -20) & 0x8) != 0; }
         public static void Place(IntPtr h, int x, int y, int w, int hh) { SetWindowPos(h, new IntPtr(-1), x, y, w, hh, 0x10 | 0x40); }
+        [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+        [DllImport("user32.dll")] static extern bool AttachThreadInput(uint a, uint b, bool attach);
+        [DllImport("user32.dll")] static extern bool BringWindowToTop(IntPtr h);
+        [DllImport("user32.dll")] static extern void SwitchToThisWindow(IntPtr h, bool alt);
         public static void Focus(IntPtr h)
         {
-            if (IsIconic(h)) ShowWindow(h, 9);
-            keybd_event(0x12, 0, 0, UIntPtr.Zero); keybd_event(0x12, 0, 2, UIntPtr.Zero); // ALT tap lets us take the foreground
-            SetForegroundWindow(h);
+            if (IsIconic(h)) ShowWindow(h, 9); else ShowWindow(h, 5);
+            IntPtr fg = GetForegroundWindow(); uint dummy, fgThread = fg == IntPtr.Zero ? 0 : GetWindowThreadProcessId(fg, out dummy), me = GetCurrentThreadId();
+            bool joined = fgThread != 0 && fgThread != me && AttachThreadInput(me, fgThread, true);
+            try
+            {
+                keybd_event(0x12, 0, 0, UIntPtr.Zero); keybd_event(0x12, 0, 2, UIntPtr.Zero); // ALT tap lets us take the foreground
+                BringWindowToTop(h); SetForegroundWindow(h);
+            }
+            finally { if (joined) AttachThreadInput(me, fgThread, false); }
+            if (GetForegroundWindow() != h) SwitchToThisWindow(h, true);
         }
     }
 
@@ -563,6 +574,67 @@ namespace StruturaOS
             }
             catch { return false; }
         }
+        public static void MigratePins()
+        {
+            bool ch = false;
+            foreach (Pin p in Cfg.Pins)
+            {
+                try
+                {
+                    if (p.Path.IndexOf("\\WindowsApps\\", StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        string r = ResolveExe(p.Path), a = StoreAumid(r); if (a == null) continue;
+                        if (File.Exists(r)) Icons.SaveLogo(p.Name, r);
+                        p.Path = "shell:AppsFolder\\" + a; p.Match = "aumid:" + a; ch = true;
+                    }
+                    else if (p.Path.Length > 2 && p.Path[1] == ':' && !File.Exists(p.Path) && !Directory.Exists(p.Path))
+                    {
+                        string r = ResolveExe(p.Path); if (r != p.Path && File.Exists(r)) { p.Path = r; ch = true; }
+                    }
+                }
+                catch (Exception ex) { Program.LogError("migrate " + p.Name + ": " + ex.Message); }
+            }
+            if (ch) Cfg.SavePins();
+        }
+        // an exe that moved: Squirrel-style "app-1.2.3" folders, then Start Menu shortcuts pointing at an exe with the same name
+        static IEnumerable<string> Links(string dir, int depth)
+        {
+            string[] files = new string[0], dirs = new string[0];
+            try { files = Directory.GetFiles(dir, "*.lnk"); } catch { }
+            try { if (depth < 4) dirs = Directory.GetDirectories(dir); } catch { }
+            foreach (string f in files) yield return f;
+            foreach (string d in dirs) foreach (string f in Links(d, depth + 1)) yield return f;
+        }
+        static string FindMoved(string path)
+        {
+            try
+            {
+                System.Text.RegularExpressions.Match m = System.Text.RegularExpressions.Regex.Match(path, @"(?i)^(.*\\)app-[0-9.]+(\\.+)$");
+                if (m.Success && Directory.Exists(m.Groups[1].Value))
+                {
+                    string best = null; Version top = null;
+                    foreach (string d in Directory.GetDirectories(m.Groups[1].Value, "app-*")) { Version v; if (Version.TryParse(System.IO.Path.GetFileName(d).Substring(4), out v) && (top == null || v > top) && File.Exists(d + m.Groups[2].Value)) { top = v; best = d + m.Groups[2].Value; } }
+                    if (best != null) return best;
+                }
+                string exe = System.IO.Path.GetFileName(path); Type t = Type.GetTypeFromProgID("WScript.Shell"); if (t == null) return null; object sh = Activator.CreateInstance(t);
+                foreach (string root in new string[] { Environment.GetFolderPath(Environment.SpecialFolder.StartMenu), Environment.GetFolderPath(Environment.SpecialFolder.CommonStartMenu), Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory) })
+                {
+                    if (string.IsNullOrEmpty(root) || !Directory.Exists(root)) continue;
+                    foreach (string lnk in Links(root, 0))
+                    {
+                        try
+                        {
+                            object sc = t.InvokeMember("CreateShortcut", System.Reflection.BindingFlags.InvokeMethod, null, sh, new object[] { lnk });
+                            string target = sc.GetType().InvokeMember("TargetPath", System.Reflection.BindingFlags.GetProperty, null, sc, null) as string;
+                            if (!string.IsNullOrEmpty(target) && string.Equals(System.IO.Path.GetFileName(target), exe, StringComparison.OrdinalIgnoreCase) && File.Exists(target)) return target;
+                        }
+                        catch { }
+                    }
+                }
+            }
+            catch { }
+            return null;
+        }
         public static void Run(string file, string args)
         {
             try
@@ -602,7 +674,7 @@ namespace StruturaOS
             {
                 if (string.IsNullOrEmpty(path) || path.Length < 3 || path[1] != ':' || File.Exists(path) || Directory.Exists(path)) return path;
                 System.Text.RegularExpressions.Match m = System.Text.RegularExpressions.Regex.Match(path, @"(?i)^(.*\\WindowsApps\\)([^\\_]+)_[0-9.]+_([^\\]*)(\\.*)$");
-                if (!m.Success) return path;
+                if (!m.Success) return FindMoved(path) ?? path;
                 string name = m.Groups[2].Value, pub = m.Groups[3].Value, rest = m.Groups[4].Value, best = null; Version top = null;
                 using (RegistryKey repo = Registry.CurrentUser.OpenSubKey(@"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages"))
                 {
@@ -622,7 +694,13 @@ namespace StruturaOS
         static bool Matches(Pin p, WinInfo w)
         {
             if (p.Path.Length > 2 && p.Path[1] == ':' && string.Equals(NormPkg(p.Path), NormPkg(w.Exe), StringComparison.OrdinalIgnoreCase)) return true;
-            if (p.Match.StartsWith("aumid:")) return string.Equals(Icons.Aumid(w.H), p.Match.Substring(6), StringComparison.OrdinalIgnoreCase);
+            if (p.Match.StartsWith("aumid:"))
+            {
+                string id = p.Match.Substring(6); if (string.Equals(Icons.Aumid(w.H), id, StringComparison.OrdinalIgnoreCase)) return true;
+                int bang = id.IndexOf('!'), us = id.LastIndexOf('_', bang < 0 ? id.Length - 1 : bang); if (bang < 0 || us < 0) return false;
+                string name = id.Substring(0, us), pub = id.Substring(us + 1, bang - us - 1);
+                return System.Text.RegularExpressions.Regex.IsMatch(w.Exe ?? "", @"(?i)\\WindowsApps\\" + System.Text.RegularExpressions.Regex.Escape(name) + @"_[^\\]*_" + System.Text.RegularExpressions.Regex.Escape(pub) + @"\\");
+            }
             if (p.Match.Length > 0)
             {
                 if (w.Afh) return w.Title.IndexOf(p.Match, StringComparison.OrdinalIgnoreCase) >= 0;
@@ -676,7 +754,11 @@ namespace StruturaOS
                 IntPtr fg = N.GetForegroundWindow(); WinInfo f = e.Wins.FirstOrDefault(delegate (WinInfo w) { return w.H == fg; });
                 if (f != null) N.ShowWindow(f.H, 6); else N.Focus(e.Wins[0].H); // native Windows minimize / restore animation
             }
-            else if (e.Path.Length > 0) { if (e.Path[0] != 's' && RevealHidden(e.Path)) return; Dock.Bounce(e); Run(e.Path, e.Args); }
+            else if (e.Path.Length > 0)
+            {
+                if (e.P != null && e.Path.Length > 2 && e.Path[1] == ':' && !File.Exists(e.Path) && !Directory.Exists(e.Path)) { string r = ResolveExe(e.Path); if (r != e.Path && File.Exists(r)) { e.P.Path = r; e.Path = r; Cfg.SavePins(); } }
+                if (e.Path[0] != 's' && RevealHidden(e.Path)) return; Dock.Bounce(e); Run(e.Path, e.Args);
+            }
         }
         public static void Quit(Entry e) { foreach (WinInfo w in e.Wins) N.PostMessage(w.H, 0x10, IntPtr.Zero, IntPtr.Zero); }
         public static void PinEntry(Entry e) { string aum = e.Wins.Count > 0 ? Icons.Aumid(e.Wins[0].H) : ""; if (aum.Length > 0 && (e.Path.Length == 0 || e.Path.IndexOf("\\WindowsApps\\", StringComparison.OrdinalIgnoreCase) >= 0)) { Pin sp = new Pin(); sp.Name = e.Name; Icons.SaveLogo(e.Name, e.Path); sp.Path = "shell:AppsFolder\\" + aum; sp.Match = "aumid:" + aum; if (!Cfg.Pins.Any(delegate (Pin q) { return q.Path == sp.Path; })) { Cfg.Pins.Add(sp); Cfg.SavePins(); Dock.Refresh(true); } return; } if (Cfg.Pins.Any(delegate (Pin q) { return string.Equals(NormPkg(q.Path), NormPkg(e.Path), StringComparison.OrdinalIgnoreCase); })) return; Pin p = new Pin(); p.Name = e.Name; p.Path = e.Path; Cfg.Pins.Add(p); Cfg.SavePins(); Dock.Refresh(true); }
@@ -1723,7 +1805,7 @@ namespace StruturaOS
     // ------------------------------------------------------------------ updates straight from GitHub releases
     static class Updater
     {
-        public const string Ver = "0.4.3"; const string Repo = "Guii28/StruturaOS";
+        public const string Ver = "0.4.4"; const string Repo = "Guii28/StruturaOS";
         public static string Latest = "", Url = "", Sha = "", Msg = ""; public static bool Available, Busy;
         static string Stamp { get { return System.IO.Path.Combine(Cfg.Dir, "update-check.txt"); } }
         public static bool DueToday() { try { return !File.Exists(Stamp) || (DateTime.Now - File.GetLastWriteTime(Stamp)).TotalHours > 24; } catch { return true; } }
@@ -2043,6 +2125,7 @@ namespace StruturaOS
             EventWaitHandle turnOn = new EventWaitHandle(false, EventResetMode.AutoReset, "StruturaOS.TurnOn");
             try { System.Runtime.ProfileOptimization.SetProfileRoot(Cfg.Dir); System.Runtime.ProfileOptimization.StartProfile("startup.prof"); } catch { }
             Application app = new Application(); app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
+            if (!Sh.Snapshot) Sh.MigratePins();
             Updater.Cleanup();
             DispatcherTimer upT = new DispatcherTimer { Interval = TimeSpan.FromSeconds(45) }; upT.Tick += delegate { upT.Stop(); if (Updater.DueToday()) Updater.Check(delegate { if (Updater.Available && AppWin.Cur != null) AppWin.Cur.Sync(); }); }; upT.Start();
             if (!args.Contains("--autostart") && !Sh.Snapshot) app.Dispatcher.BeginInvoke(new Action(delegate { AppWin.ShowIt(); }), DispatcherPriority.ApplicationIdle);
