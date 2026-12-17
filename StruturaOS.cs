@@ -570,9 +570,36 @@ namespace StruturaOS
                     StringBuilder t = new StringBuilder(256); N.GetWindowText(h, t, 256); if (t.Length == 0) return true; N.RECT r; N.GetWindowRect(h, out r); long area = (long)(r.R - r.L) * (r.B - r.T);
                     if (r.R - r.L > 260 && r.B - r.T > 160 && r.R > -5000 && r.L < 20000 && area > best) { best = area; found = h; } return true;
                 }, IntPtr.Zero);
-                if (found == IntPtr.Zero) return false; N.ShowWindow(found, 9); N.ShowWindow(found, 5); N.Focus(found); return true;
+                if (found == IntPtr.Zero) return false; N.ShowWindow(found, 9); N.ShowWindow(found, 5); if (!N.IsWindowVisible(found)) return false; /* an elevated app ignores us */ N.Focus(found); return true;
             }
             catch { return false; }
+        }
+        static bool IsRunning(string exe)
+        {
+            try
+            {
+                string want = NormPkg(exe);
+                foreach (Process p in Process.GetProcessesByName(System.IO.Path.GetFileNameWithoutExtension(exe))) { try { if (string.Equals(NormPkg(ExeCached((uint)p.Id)), want, StringComparison.OrdinalIgnoreCase)) return true; } catch { } }
+            }
+            catch { }
+            return false;
+        }
+        // the Start Menu entry with this name (its AppsFolder id), or null
+        public static string StartAppId(string name)
+        {
+            try
+            {
+                Type t = Type.GetTypeFromProgID("Shell.Application"); if (t == null) return null; object sh = Activator.CreateInstance(t);
+                object f = t.InvokeMember("NameSpace", System.Reflection.BindingFlags.InvokeMethod, null, sh, new object[] { "shell:AppsFolder" }); if (f == null) return null;
+                object items = f.GetType().InvokeMember("Items", System.Reflection.BindingFlags.InvokeMethod, null, f, null);
+                foreach (object it in (System.Collections.IEnumerable)items)
+                {
+                    string n = it.GetType().InvokeMember("Name", System.Reflection.BindingFlags.GetProperty, null, it, null) as string;
+                    if (string.Equals(n, name, StringComparison.OrdinalIgnoreCase)) return it.GetType().InvokeMember("Path", System.Reflection.BindingFlags.GetProperty, null, it, null) as string;
+                }
+            }
+            catch (Exception ex) { Program.LogError("startapp " + name + ": " + ex.Message); }
+            return null;
         }
         public static void MigratePins()
         {
@@ -757,7 +784,17 @@ namespace StruturaOS
             else if (e.Path.Length > 0)
             {
                 if (e.P != null && e.Path.Length > 2 && e.Path[1] == ':' && !File.Exists(e.Path) && !Directory.Exists(e.Path)) { string r = ResolveExe(e.Path); if (r != e.Path && File.Exists(r)) { e.P.Path = r; e.Path = r; Cfg.SavePins(); } }
-                if (e.Path[0] != 's' && RevealHidden(e.Path)) return; Dock.Bounce(e); Run(e.Path, e.Args);
+                if (e.Path[0] != 's')
+                {
+                    if (RevealHidden(e.Path)) return;
+                    // the pinned exe already runs with no window (a helper or background part): open the app's own Start Menu entry instead
+                    if (IsRunning(e.Path))
+                    {
+                        string id = StartAppId(e.Name);
+                        if (!string.IsNullOrEmpty(id) && id.IndexOf(System.IO.Path.GetFileName(e.Path), StringComparison.OrdinalIgnoreCase) < 0) { Dock.Bounce(e); Run("shell:AppsFolder\\" + id, ""); return; }
+                    }
+                }
+                Dock.Bounce(e); Run(e.Path, e.Args);
             }
         }
         public static void Quit(Entry e) { foreach (WinInfo w in e.Wins) N.PostMessage(w.H, 0x10, IntPtr.Zero, IntPtr.Zero); }
@@ -1805,7 +1842,7 @@ namespace StruturaOS
     // ------------------------------------------------------------------ updates straight from GitHub releases
     static class Updater
     {
-        public const string Ver = "0.4.4"; const string Repo = "Guii28/StruturaOS";
+        public const string Ver = "0.4.5"; const string Repo = "Guii28/StruturaOS";
         public static string Latest = "", Url = "", Sha = "", Msg = ""; public static bool Available, Busy;
         static string Stamp { get { return System.IO.Path.Combine(Cfg.Dir, "update-check.txt"); } }
         public static bool DueToday() { try { return !File.Exists(Stamp) || (DateTime.Now - File.GetLastWriteTime(Stamp)).TotalHours > 24; } catch { return true; } }

@@ -18,7 +18,7 @@ namespace StruturaSetup
 {
     static class Program
     {
-        public const string Ver = "0.4.4";
+        public const string Ver = "0.4.5";
         const string UKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\StruturaOS", RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool MoveFileEx(string a, string b, int flags);
 
