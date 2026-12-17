@@ -59,8 +59,10 @@ Measured on Windows 11 with the Dock, top bar and Spotlight running:
 
 | | |
 | --- | --- |
-| Executable | ~160 KB (a single C# file, no runtime to install) |
-| RAM at idle | **~4 MB** working set right after it trims itself; 13-35 MB measured during normal use |
+| Executable | ~190 KB (a single C# file, no runtime to install) |
+| RAM at idle (Task Manager) | **~5-12 MB** |
+| RAM during the genie animation | rises for under a second (about 120 MB working set on the test PC), then is given back |
+| Reserved memory | ~220 MB, mostly the fixed cost of WPF itself: an empty WPF window reserves ~130 MB on the same PC. Untouched reserved memory does not use RAM. |
 | RAM with the settings window open | ~23-29 MB |
 | CPU at idle | **~0%** (nothing runs on a timer while you are not touching it) |
 
@@ -70,7 +72,7 @@ How it stays small: the Dock is one transparent window with pre-rendered icon bi
 
 - **Top bar:** logo menu, active app menu (Hide / Zoom / Close / Quit), window list, battery, clock, running/background apps panel.
 - **Control panel:** brightness, volume, Wi-Fi, Bluetooth, dark/light, night light, screenshot, lock.
-- **Dock:** one transparent window with wallpaper-vibrancy glass, magnification, window previews on hover, running indicators, pin anything (apps, files, folders, links), drag to reorder or remove, drop files on an icon to open them, drop on Trash to recycle, middle-click to launch/close, auto-hide, 5 sizes.
+- **Dock:** one transparent window with wallpaper-vibrancy glass, smooth spring magnification, macOS-style genie minimize and restore when you click an icon, unread badges from Windows (WhatsApp, Telegram, Outlook...), window previews on hover, running indicators, pin anything (apps, files, folders, links), drag to reorder or remove, drop files on an icon to open them, drop on Trash to recycle, middle-click to launch/close, auto-hide, 5 sizes.
 - **Spotlight:** `Alt+Space` or the magnifier icon for apps, quick maths and web search.
 - **Status face:** notifications and approval state for Claude Code or any program.
 - **App window:** sidebar settings app (shows in Task Manager), on/off switch, start with Windows.

@@ -787,7 +787,8 @@ namespace StruturaOS
             if (e.Wins.Count > 0)
             {
                 IntPtr fg = N.GetForegroundWindow(); WinInfo f = e.Wins.FirstOrDefault(delegate (WinInfo w) { return w.H == fg; });
-                if (f != null) N.ShowWindow(f.H, 6); else N.Focus(e.Wins[0].H); // native Windows minimize / restore animation
+                if (f != null) { if (!GenieMin(e, f.H)) N.ShowWindow(f.H, 6); }
+                else { IntPtr h0 = e.Wins[0].H; if (!(N.IsIconic(h0) && GenieRestore(e, h0))) N.Focus(h0); }
             }
             else if (e.Path.Length > 0)
             {
@@ -817,6 +818,55 @@ namespace StruturaOS
                 if (N.GetWindowTextLength(h) == 0) return true; found = h; return false; // topmost in z-order first
             }, IntPtr.Zero);
             return found;
+        }
+        // genie: the Dock keeps a small copy of each window it minimized (at most 4), to fly it back out on restore
+        [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int a, out N.RECT r, int size);
+        static bool genieBusy; static List<KeyValuePair<IntPtr, KeyValuePair<BitmapSource, Rect>>> snaps = new List<KeyValuePair<IntPtr, KeyValuePair<BitmapSource, Rect>>>();
+        static void NoTransitions(IntPtr h, bool off) { int v = off ? 1 : 0; try { N.DwmSetWindowAttribute(h, 3, ref v, 4); } catch { } }
+        static bool GenieMin(Entry e, IntPtr h)
+        {
+            if (genieBusy || Dock == null) return false;
+            try
+            {
+                Rect slot = Dock.SlotRectPx(e); if (slot.IsEmpty) return false;
+                N.RECT r; if (DwmGetWindowAttribute(h, 9, out r, 16) != 0 && !N.GetWindowRect(h, out r)) return false;
+                Rect win = new Rect(new Point(r.L, r.T), new Point(r.R, r.B)); if (win.Width < 80 || win.Height < 60) return false;
+                BitmapSource snap = Genie.Capture(h); if (snap == null) return false;
+                genieBusy = true; NoTransitions(h, true);
+                Genie.Play(snap, win, slot, false, delegate { N.ShowWindow(h, 6); }, delegate
+                {
+                    NoTransitions(h, false); genieBusy = false;
+                    snaps.RemoveAll(delegate (KeyValuePair<IntPtr, KeyValuePair<BitmapSource, Rect>> k) { return k.Key == h; });
+                    snaps.Add(new KeyValuePair<IntPtr, KeyValuePair<BitmapSource, Rect>>(h, new KeyValuePair<BitmapSource, Rect>(Half(snap), win))); while (snaps.Count > 2) snaps.RemoveAt(0);
+                    Program.TrimSoon();
+                });
+                return true;
+            }
+            catch (Exception ex) { genieBusy = false; NoTransitions(h, false); Program.LogError("genie: " + ex.Message); return false; }
+        }
+        // a half-size copy is plenty for a window that is moving fast, and costs a quarter of the memory
+        static BitmapSource Half(BitmapSource b)
+        {
+            try { TransformedBitmap t = new TransformedBitmap(b, new ScaleTransform(0.5, 0.5)); WriteableBitmap w = new WriteableBitmap(t); w.Freeze(); return w; } catch { return b; }
+        }
+        static bool GenieRestore(Entry e, IntPtr h)
+        {
+            if (genieBusy || Dock == null) return false;
+            int at = snaps.FindIndex(delegate (KeyValuePair<IntPtr, KeyValuePair<BitmapSource, Rect>> k) { return k.Key == h; }); if (at < 0) return false;
+            try
+            {
+                Rect slot = Dock.SlotRectPx(e); if (slot.IsEmpty) return false;
+                BitmapSource snap = snaps[at].Value.Key; Rect win = snaps[at].Value.Value; snaps.RemoveAt(at);
+                genieBusy = true; NoTransitions(h, true);
+                Genie.Play(snap, win, slot, true, null, delegate
+                {
+                    N.Focus(h); genieBusy = false;
+                    DispatcherTimer t = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(350) }; t.Tick += delegate { t.Stop(); NoTransitions(h, false); }; t.Start();
+                    Program.TrimSoon();
+                });
+                return true;
+            }
+            catch (Exception ex) { genieBusy = false; NoTransitions(h, false); Program.LogError("genie: " + ex.Message); return false; }
         }
         public static void Quit(Entry e) { foreach (WinInfo w in e.Wins) N.PostMessage(w.H, 0x10, IntPtr.Zero, IntPtr.Zero); }
         public static void PinEntry(Entry e) { string aum = e.Wins.Count > 0 ? Icons.Aumid(e.Wins[0].H) : ""; if (aum.Length > 0 && (e.Path.Length == 0 || e.Path.IndexOf("\\WindowsApps\\", StringComparison.OrdinalIgnoreCase) >= 0)) { Pin sp = new Pin(); sp.Name = e.Name; Icons.SaveLogo(e.Name, e.Path); sp.Path = "shell:AppsFolder\\" + aum; sp.Match = "aumid:" + aum; if (!Cfg.Pins.Any(delegate (Pin q) { return q.Path == sp.Path; })) { Cfg.Pins.Add(sp); Cfg.SavePins(); Dock.Refresh(true); } return; } if (Cfg.Pins.Any(delegate (Pin q) { return string.Equals(NormPkg(q.Path), NormPkg(e.Path), StringComparison.OrdinalIgnoreCase); })) return; Pin p = new Pin(); p.Name = e.Name; p.Path = e.Path; Cfg.Pins.Add(p); Cfg.SavePins(); Dock.Refresh(true); }
@@ -1133,7 +1183,7 @@ namespace StruturaOS
     class Slot
     {
         public Entry E; public string Key = ""; public Image Img; public Shapes.Rectangle Dot; public Shapes.Rectangle Line;
-        public ScaleTransform Sc; public double S = 1, L = 1, LT = 1, LX, Off, OffY, Cx, Size; public long Bounce; public bool Dying;
+        public ScaleTransform Sc; public double S = 1, L = 1, LT = 1, LX, Off, OffY, Cx, Size; public long Bounce; public bool Dying; public Border Badge; public TextBlock BadgeText;
     }
 
     // One transparent window holds the whole Dock (pill + icons), so nothing is ever resized or re-stacked while animating: no flicker.
@@ -1191,6 +1241,7 @@ namespace StruturaOS
         Border label = new Border(), tint = new Border(), spec = new Border(); ImageBrush vib; TextBlock labelText = new TextBlock();
         List<Slot> slots = new List<Slot>(); string sig = "", pendingSig = ""; double mouseX = -1; bool inside, attached; List<Entry> entries = new List<Entry>();
         double B, Gap = 6, Pad = 7, SepW = 10, MaxS, W, Hh, pillCur = -1, pillTarget; Stopwatch clock = Stopwatch.StartNew();
+        double amt, amtV; long lastFrame = -1; // magnification amount 0..1 and its velocity
         Slot drag, downSlot; Point downPt; bool dragging, outside; int phIdx = -1; double dragX, dragY;
         double hideT = 1; bool wantHide; DateTime lastHot = DateTime.MinValue; DispatcherTimer hotTimer;
         int wy, wx, wpw, wph; bool shown = true; PreviewWin prev; Slot hoverSlot, prevSlot; DispatcherTimer prevTimer; DateTime hoverSince, lastOver = DateTime.Now;
@@ -1274,10 +1325,32 @@ namespace StruturaOS
             pendingSig = ""; sig = s; Rebuild();
         }
         string lastDots = "";
+        static string EntryAumid(Entry e)
+        {
+            if (e.Match != null && e.Match.StartsWith("aumid:")) return e.Match.Substring(6);
+            if (e.Path != null && e.Path.StartsWith("shell:AppsFolder\\", StringComparison.OrdinalIgnoreCase)) return e.Path.Substring(17);
+            foreach (WinInfo w in e.Wins) { string a = Icons.Aumid(w.H); if (!string.IsNullOrEmpty(a)) return a; }
+            return null;
+        }
+        void SetBadge(Slot sl)
+        {
+            if (sl.Badge == null) return; string a = EntryAumid(sl.E), t = a == null ? null : Badges.Get(a);
+            if (t != null) { int n; if (int.TryParse(t, out n) && n > 99) t = "99+"; }
+            if (t == null) { sl.Badge.Visibility = Visibility.Collapsed; return; }
+            sl.BadgeText.Text = t; sl.Badge.Visibility = Visibility.Visible;
+        }
+        public Rect SlotRectPx(Entry e)
+        {
+            foreach (Slot sl in slots)
+                if (!sl.Dying && sl.Img != null && (sl.E == e || sl.Key == KeyOf(e)))
+                { double s = Sh.Scale; return new Rect(new Point(wx + (sl.Cx - B / 2) * s, wy + (Hh - Pad - B) * s), new Point(wx + (sl.Cx + B / 2) * s, wy + (Hh - Pad) * s)); }
+            return Rect.Empty;
+        }
+        public void UpdateBadges() { foreach (Slot sl in slots) if (!sl.Dying) SetBadge(sl); Attach(); }
         void UpdateDots()
         {
             IntPtr fg = N.GetForegroundWindow(); string ds = fg.ToString() + string.Join(",", entries.Select(delegate (Entry x) { return x.Wins.Count + "." + x.Wins.Count(delegate (WinInfo w) { return N.IsIconic(w.H); }); }).ToArray());
-            if (ds == lastDots) return; lastDots = ds;
+            if (ds == lastDots) return; lastDots = ds; foreach (Slot b in slots) if (!b.Dying) SetBadge(b);
             foreach (Entry e in entries) foreach (Slot sl in slots) if (!sl.Dying && sl.Dot != null && KeyOf(e) == sl.Key)
             {
                 bool open = e.Wins.Count > 0, front = open && e.Wins.Any(delegate (WinInfo w) { return w.H == fg; }), allMin = open && e.Wins.All(delegate (WinInfo w) { return N.IsIconic(w.H); });
@@ -1327,7 +1400,10 @@ namespace StruturaOS
             sl.Img.MouseRightButtonUp += delegate { Point p = sl.Img.PointToScreen(new Point(sl.Img.ActualWidth / 2, 0)); Sh.EntryMenu(sl.E, p); };
             int at = cv.Children.IndexOf(label); cv.Children.Insert(at, sl.Img);
             sl.Dot = new Shapes.Rectangle { Width = 4, Height = 4, Fill = new SolidColorBrush(Color.FromArgb(220, 255, 255, 255)), Visibility = e.Wins.Count > 0 ? Visibility.Visible : Visibility.Hidden, IsHitTestVisible = false };
-            cv.Children.Insert(cv.Children.IndexOf(label), sl.Dot); return sl;
+            cv.Children.Insert(cv.Children.IndexOf(label), sl.Dot);
+            sl.BadgeText = new TextBlock { Foreground = Brushes.White, FontSize = 11, FontWeight = FontWeights.SemiBold, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, -1, 0, 0) };
+            sl.Badge = new Border { Child = sl.BadgeText, Background = new SolidColorBrush(Color.FromRgb(0xFF, 0x3B, 0x30)), CornerRadius = new CornerRadius(9), MinWidth = 18, Height = 18, Padding = new Thickness(5, 0, 5, 0), IsHitTestVisible = false, Visibility = Visibility.Collapsed, BorderBrush = new SolidColorBrush(Color.FromArgb(70, 0, 0, 0)), BorderThickness = new Thickness(0.5) };
+            cv.Children.Insert(cv.Children.IndexOf(label), sl.Badge); SetBadge(sl); return sl;
         }
 
         // ---- drag to reorder / drag out to remove
@@ -1474,11 +1550,12 @@ namespace StruturaOS
             {
                 if (sl.E.Sep) { Canvas.SetLeft(sl.Line, sl.LX + sl.Off + SepW * sl.L / 2); Canvas.SetTop(sl.Line, iconBottom - B + 4); sl.Line.Height = B - 8; sl.Line.Opacity = sl.L; continue; }
                 double size = B * sl.S * sl.L, by = 0; long dt = now - sl.Bounce; sl.Size = size;
-                if (sl.Bounce > 0 && dt < 1100) by = Math.Abs(Math.Sin(dt / 1100.0 * Math.PI * 2)) * 24 * (1 - dt / 1100.0);
+                if (sl.Bounce > 0 && dt < 1400) by = Math.Abs(Math.Sin(dt / 700.0 * Math.PI)) * B * 0.42;
                 double box = Math.Max(1, size * Icons.F), extra = (box - size) / 2; sl.Sc.ScaleX = sl.Sc.ScaleY = Math.Max(0.01, box / (B * MaxS * Icons.F)); sl.Img.Opacity = Math.Min(1, sl.L * 1.2);
                 if (sl == drag) { Canvas.SetLeft(sl.Img, dragX - box / 2); Canvas.SetTop(sl.Img, dragY - box / 2); sl.Cx = dragX; continue; }
                 double lx = sl.LX + sl.Off; Canvas.SetLeft(sl.Img, lx - extra); Canvas.SetTop(sl.Img, iconBottom - size - by + sl.OffY - extra); sl.Cx = lx + size / 2;
                 Canvas.SetLeft(sl.Dot, lx + size / 2 - sl.Dot.Width / 2); Canvas.SetTop(sl.Dot, Hh - 7); sl.Dot.Opacity = sl.L;
+                if (sl.Badge != null && sl.Badge.Visibility == Visibility.Visible) { double bw = Math.Max(18, sl.Badge.ActualWidth); Canvas.SetLeft(sl.Badge, lx + size - bw * 0.72); Canvas.SetTop(sl.Badge, iconBottom - size - by + sl.OffY - 5); sl.Badge.Opacity = sl.L; }
             }
             for (int i = 0; i < 3; i++) { double g = (i + 1) * 2.2; soft[i].Width = pw + g * 2; soft[i].Height = ph + g * 1.4; Canvas.SetLeft(soft[i], left - g); Canvas.SetTop(soft[i], top - g * 0.4 + 1.5); }
             pill.Width = pw; pill.Height = ph; Canvas.SetLeft(pill, left); Canvas.SetTop(pill, top);
@@ -1510,25 +1587,28 @@ namespace StruturaOS
         void Attach() { if (!attached) { CompositionTarget.Rendering += OnFrame; attached = true; } }
         void OnFrame(object s, EventArgs e)
         {
-            bool busy = false; long now = clock.ElapsedMilliseconds; double R = B * 2.3;
+            bool busy = false; long now = clock.ElapsedMilliseconds; double range = B * 2.6;
+            double dt = lastFrame < 0 ? 1 / 60.0 : Math.Min(0.05, Math.Max(0.001, (now - lastFrame) / 1000.0)); lastFrame = now;
+            double k20 = 1 - Math.Exp(-dt * 13.0), k74 = Math.Exp(-dt * 18.0), k78 = Math.Exp(-dt * 15.0); // the old per-frame factors, now time-based
             bool mag = inside && drag == null && phIdx < 0 && Cfg.Mag > Cfg.Size;
+            // critically damped spring (no overshoot): magnification eases in and out in about 0.2 s
+            { const double om = 30; double target = mag ? 1 : 0, dist = amt - target, c = amtV + om * dist, decay = Math.Exp(-om * dt), next = (dist + c * dt) * decay; amtV = (c - om * (dist + c * dt)) * decay; amt = target + next; if (Math.Abs(next) < 0.001 && Math.Abs(amtV) < 0.01) { amt = target; amtV = 0; } else busy = true; }
+            // the zoom is read from where each icon rests, not where it currently is, so growing icons never push the curve around (no wobble)
+            List<Slot> ord = Order(); double restTotal = 0; foreach (Slot o in ord) restTotal += (o.E.Sep ? SepW : B) * o.L + Gap * o.L; restTotal -= Gap;
+            double rx = (W - restTotal) / 2, strength = (MaxS - 1) * amt;
+            foreach (Slot o in ord) { double w = (o.E.Sep ? SepW : B) * o.L; double rc = rx + w / 2; rx += w + Gap * o.L; if (o.E.Sep) continue; double d = Math.Min(1, Math.Abs(rc - mouseX) / range); o.S = 1 + strength * (1 - 3 * d * d + 2 * d * d * d); }
             foreach (Slot sl in slots)
             {
-                double dl = sl.LT - sl.L; if (Math.Abs(dl) > 0.01) { sl.L += dl * 0.2; busy = true; } else sl.L = sl.LT;
-                if (!sl.E.Sep)
-                {
-                    double t = 1; if (mag) { double d = Math.Abs(mouseX - sl.Cx); if (d < R) t = 1 + (MaxS - 1) * 0.5 * (1 + Math.Cos(Math.PI * d / R)); }
-                    double ns = sl.S + (t - sl.S) * 0.32; if (Math.Abs(t - sl.S) > 0.004) busy = true; else ns = t; sl.S = ns;
-                    if (sl.Bounce > 0 && now - sl.Bounce < 1100) busy = true;
-                }
-                if (Math.Abs(sl.Off) > 0.3) { sl.Off *= 0.74; busy = true; } else sl.Off = 0;
-                if (Math.Abs(sl.OffY) > 0.3) { sl.OffY *= 0.78; busy = true; } else sl.OffY = 0;
+                double dl = sl.LT - sl.L; if (Math.Abs(dl) > 0.01) { sl.L += dl * k20; busy = true; } else sl.L = sl.LT;
+                if (!sl.E.Sep && sl.Bounce > 0 && now - sl.Bounce < 1400) busy = true;
+                if (Math.Abs(sl.Off) > 0.3) { sl.Off *= k74; busy = true; } else sl.Off = 0;
+                if (Math.Abs(sl.OffY) > 0.3) { sl.OffY *= k78; busy = true; } else sl.OffY = 0;
             }
             for (int i = slots.Count - 1; i >= 0; i--) { Slot sl = slots[i]; if (sl.Dying && sl.L < 0.03) { if (sl.Img != null) { cv.Children.Remove(sl.Img); cv.Children.Remove(sl.Dot); } if (sl.Line != null) cv.Children.Remove(sl.Line); slots.RemoveAt(i); } }
-            ComputeLayout(); if (pillCur < 0) pillCur = pillTarget; if (Math.Abs(pillTarget - pillCur) > 0.5) { pillCur += (pillTarget - pillCur) * 0.3; busy = true; } else pillCur = pillTarget;
-            bool hideBusy = false; double ht = (Cfg.AutoHide && wantHide) ? 1 : 0; if (Math.Abs(ht - hideT) > 0.004) { hideT += (ht - hideT) * 0.2; hideBusy = true; } else hideT = ht;
+            ComputeLayout(); if (pillCur < 0) pillCur = pillTarget; if (Math.Abs(pillTarget - pillCur) > 0.5) { pillCur += (pillTarget - pillCur) * (1 - Math.Exp(-dt * 21.0)); busy = true; } else pillCur = pillTarget;
+            bool hideBusy = false; double ht = (Cfg.AutoHide && wantHide) ? 1 : 0; if (Math.Abs(ht - hideT) > 0.004) { hideT += (ht - hideT) * k20; hideBusy = true; } else hideT = ht;
             ApplyVisuals(); if (hideBusy) ApplyWindow();
-            if (!busy && !hideBusy && !inside && drag == null) { CompositionTarget.Rendering -= OnFrame; attached = false; Program.TrimSoon(); }
+            if (!busy && !hideBusy && !inside && drag == null) { CompositionTarget.Rendering -= OnFrame; attached = false; lastFrame = -1; Program.TrimSoon(); }
         }
         void UpdateLabel(Point p)
         {
@@ -1863,7 +1943,7 @@ namespace StruturaOS
     // ------------------------------------------------------------------ updates straight from GitHub releases
     static class Updater
     {
-        public const string Ver = "0.4.6"; const string Repo = "Guii28/StruturaOS";
+        public const string Ver = "0.5.0"; const string Repo = "Guii28/StruturaOS";
         public static string Latest = "", Url = "", Sha = "", Msg = ""; public static bool Available, Busy;
         static string Stamp { get { return System.IO.Path.Combine(Cfg.Dir, "update-check.txt"); } }
         public static bool DueToday() { try { return !File.Exists(Stamp) || (DateTime.Now - File.GetLastWriteTime(Stamp)).TotalHours > 24; } catch { return true; } }
@@ -2184,6 +2264,7 @@ namespace StruturaOS
             try { System.Runtime.ProfileOptimization.SetProfileRoot(Cfg.Dir); System.Runtime.ProfileOptimization.StartProfile("startup.prof"); } catch { }
             Application app = new Application(); app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
             if (!Sh.Snapshot) Sh.MigratePins();
+            if (!Sh.Snapshot) { Badges.Changed += delegate { try { app.Dispatcher.BeginInvoke(new Action(delegate { if (Sh.Dock != null) Sh.Dock.UpdateBadges(); })); } catch { } }; Badges.Start(); }
             Updater.Cleanup();
             DispatcherTimer upT = new DispatcherTimer { Interval = TimeSpan.FromSeconds(45) }; upT.Tick += delegate { upT.Stop(); if (Updater.DueToday()) Updater.Check(delegate { if (Updater.Available && AppWin.Cur != null) AppWin.Cur.Sync(); }); }; upT.Start();
             if (!args.Contains("--autostart") && !Sh.Snapshot) app.Dispatcher.BeginInvoke(new Action(delegate { AppWin.ShowIt(); }), DispatcherPriority.ApplicationIdle);
@@ -2246,5 +2327,623 @@ namespace StruturaOS
             }
             catch (Exception ex) { File.WriteAllText(file + ".err.txt", ex.ToString()); }
         }
+    }
+
+    // ---- notification badges Windows keeps for taskbar buttons (read-only), shown on Dock icons
+    // Reads taskbar app badges (unread counts) from the Windows notification database,
+    // read-only, via the SQLite that ships with Windows (winsqlite3.dll). Badge rows only.
+    static class Badges
+    {
+        const string Lib = "winsqlite3.dll";
+        [DllImport(Lib, CallingConvention = CallingConvention.StdCall)] static extern int sqlite3_open_v2(byte[] filename, out IntPtr db, int flags, IntPtr vfs);
+        [DllImport(Lib, CallingConvention = CallingConvention.StdCall)] static extern int sqlite3_close(IntPtr db);
+        [DllImport(Lib, CallingConvention = CallingConvention.StdCall)] static extern int sqlite3_busy_timeout(IntPtr db, int ms);
+        [DllImport(Lib, CallingConvention = CallingConvention.StdCall)] static extern int sqlite3_prepare_v2(IntPtr db, byte[] sql, int nByte, out IntPtr stmt, IntPtr tail);
+        [DllImport(Lib, CallingConvention = CallingConvention.StdCall)] static extern int sqlite3_step(IntPtr stmt);
+        [DllImport(Lib, CallingConvention = CallingConvention.StdCall)] static extern long sqlite3_column_int64(IntPtr stmt, int col);
+        [DllImport(Lib, CallingConvention = CallingConvention.StdCall)] static extern IntPtr sqlite3_column_blob(IntPtr stmt, int col);
+        [DllImport(Lib, CallingConvention = CallingConvention.StdCall)] static extern int sqlite3_column_bytes(IntPtr stmt, int col);
+        [DllImport(Lib, CallingConvention = CallingConvention.StdCall)] static extern int sqlite3_finalize(IntPtr stmt);
+    
+        const int SQLITE_ROW = 100;
+        const int OPEN_FLAGS = 1 | 0x40 | 0x8000; // READONLY | URI | NOMUTEX
+    
+        public static event Action Changed;
+    
+        static readonly object sync = new object();
+        static Dictionary<string, string> map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        static Thread thread;
+        static volatile bool stop;
+    
+        public static void Start()
+        {
+            lock (sync)
+            {
+                if (thread != null) return;
+                stop = false;
+                thread = new Thread(Loop);
+                thread.IsBackground = true;
+                thread.Priority = ThreadPriority.BelowNormal;
+                thread.Name = "BadgesWatcher";
+                thread.Start();
+            }
+        }
+    
+        public static void Stop()
+        {
+            lock (sync) { stop = true; thread = null; }
+        }
+    
+        // "7", "\u2022" (dot) or null
+        public static string Get(string aumid)
+        {
+            if (string.IsNullOrEmpty(aumid)) return null;
+            lock (sync)
+            {
+                string v;
+                return map.TryGetValue(aumid, out v) ? v : null;
+            }
+        }
+    
+        public static Dictionary<string, string> Snapshot()
+        {
+            lock (sync) { return new Dictionary<string, string>(map, StringComparer.OrdinalIgnoreCase); }
+        }
+    
+        static void Loop()
+        {
+            IntPtr db = IntPtr.Zero;
+            long lastVersion = -1;
+            bool first = true;
+            try
+            {
+                while (!stop)
+                {
+                    try
+                    {
+                        if (db == IntPtr.Zero)
+                        {
+                            db = OpenDb();
+                            lastVersion = -1;
+                        }
+                        if (db != IntPtr.Zero)
+                        {
+                            long v = DataVersion(db);
+                            if (v < 0) { sqlite3_close(db); db = IntPtr.Zero; }
+                            else if (v != lastVersion || first)
+                            {
+                                lastVersion = v;
+                                first = false;
+                                Refresh(db);
+                            }
+                        }
+                    }
+                    catch { try { if (db != IntPtr.Zero) sqlite3_close(db); } catch { } db = IntPtr.Zero; }
+                    for (int i = 0; i < 10 && !stop; i++) Thread.Sleep(100);
+                }
+            }
+            finally
+            {
+                try { if (db != IntPtr.Zero) sqlite3_close(db); } catch { }
+            }
+        }
+    
+        static byte[] Utf8Z(string s)
+        {
+            byte[] b = Encoding.UTF8.GetBytes(s);
+            byte[] r = new byte[b.Length + 1];
+            Buffer.BlockCopy(b, 0, r, 0, b.Length);
+            return r;
+        }
+    
+        static IntPtr OpenDb()
+        {
+            string path = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                @"Microsoft\Windows\Notifications\wpndatabase.db");
+            if (!File.Exists(path)) return IntPtr.Zero;
+            string uri = "file:" + path.Replace('\\', '/').Replace("%", "%25").Replace("?", "%3f").Replace("#", "%23").Replace(" ", "%20") + "?mode=ro";
+            IntPtr db;
+            int rc = sqlite3_open_v2(Utf8Z(uri), out db, OPEN_FLAGS, IntPtr.Zero);
+            if (rc != 0) { if (db != IntPtr.Zero) sqlite3_close(db); return IntPtr.Zero; }
+            sqlite3_busy_timeout(db, 200);
+            IntPtr cs; if (sqlite3_prepare_v2(db, Utf8Z("PRAGMA cache_size=-64"), -1, out cs, IntPtr.Zero) == 0) { sqlite3_step(cs); } if (cs != IntPtr.Zero) sqlite3_finalize(cs); // 64 KB page cache: only a few badge rows are read
+            return db;
+        }
+    
+        static long DataVersion(IntPtr db)
+        {
+            IntPtr st;
+            byte[] sql = Utf8Z("PRAGMA data_version");
+            if (sqlite3_prepare_v2(db, sql, -1, out st, IntPtr.Zero) != 0) { if (st != IntPtr.Zero) sqlite3_finalize(st); return -1; }
+            try { return sqlite3_step(st) == SQLITE_ROW ? sqlite3_column_int64(st, 0) : -1; }
+            finally { sqlite3_finalize(st); }
+        }
+    
+        static string ColText(IntPtr st, int col)
+        {
+            IntPtr p = sqlite3_column_blob(st, col);
+            int n = sqlite3_column_bytes(st, col);
+            if (p == IntPtr.Zero || n <= 0) return "";
+            byte[] b = new byte[n];
+            Marshal.Copy(p, b, 0, n);
+            // Tolerate UTF-16 payloads (NUL bytes) as well as UTF-8.
+            bool wide = n >= 2 && (b[1] == 0 || (b[0] == 0xFF && b[1] == 0xFE));
+            string s = wide ? Encoding.Unicode.GetString(b) : Encoding.UTF8.GetString(b);
+            return s.TrimStart('\uFEFF');
+        }
+    
+        static readonly System.Text.RegularExpressions.Regex ValueRx = new System.Text.RegularExpressions.Regex("<badge\\b[^>]*?\\bvalue\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)')",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+    
+        static string Parse(string xml)
+        {
+            System.Text.RegularExpressions.Match m = ValueRx.Match(xml);
+            if (!m.Success) return null;
+            string v = (m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value).Trim();
+            if (v.Length == 0 || v.Equals("none", StringComparison.OrdinalIgnoreCase)) return null;
+            int n;
+            if (int.TryParse(v, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out n))
+                return n > 0 ? n.ToString(System.Globalization.CultureInfo.InvariantCulture) : null;
+            return "\u2022";
+        }
+    
+        static void Refresh(IntPtr db)
+        {
+            Dictionary<string, string> fresh = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            IntPtr st;
+            byte[] sql = Utf8Z("SELECT h.PrimaryId, n.Payload FROM Notification n JOIN NotificationHandler h ON h.RecordId = n.HandlerId WHERE n.Type = 'badge'");
+            if (sqlite3_prepare_v2(db, sql, -1, out st, IntPtr.Zero) != 0)
+            {
+                if (st != IntPtr.Zero) sqlite3_finalize(st);
+                return; // tables missing: no badges
+            }
+            try
+            {
+                while (sqlite3_step(st) == SQLITE_ROW)
+                {
+                    string id = ColText(st, 0);
+                    if (id.Length == 0) continue;
+                    string val = Parse(ColText(st, 1));
+                    if (val != null) fresh[id] = val; // later rows win
+                }
+            }
+            finally { sqlite3_finalize(st); }
+    
+            bool changed;
+            lock (sync)
+            {
+                changed = fresh.Count != map.Count;
+                if (!changed)
+                    foreach (KeyValuePair<string, string> kv in fresh)
+                    {
+                        string old;
+                        if (!map.TryGetValue(kv.Key, out old) || old != kv.Value) { changed = true; break; }
+                    }
+                if (changed) map = fresh;
+            }
+            if (changed)
+            {
+                Action h = Changed;
+                if (h != null) { try { h(); } catch { } }
+            }
+        }
+    }
+
+    // ---- macOS-style genie minimize / restore for windows the Dock minimizes and restores
+    // Genie minimize/restore animation (math from the MIT-licensed Muelle dock, reimplemented).
+    // C# 5, references: System, System.Core, WindowsBase, PresentationCore, PresentationFramework, System.Xaml.
+    public static class Genie
+    {
+        // ---------- tunables ----------
+        const int MaxStrips = 48;
+        const double MinimizeSeconds = 0.45;
+        const double RestoreSeconds = 0.40;
+        const int MaxSnapWidth = 960;
+    
+        /// <summary>Stats of the last finished animation (frames, avg build ms, avg/max frame interval ms).</summary>
+        public static string LastStats = "";
+    
+        // ---------- public API ----------
+    
+        public static BitmapSource Capture(IntPtr hwnd)
+        {
+            IntPtr screenDc = IntPtr.Zero, memDc = IntPtr.Zero, dib = IntPtr.Zero, oldObj = IntPtr.Zero;
+            try
+            {
+                if (hwnd == IntPtr.Zero) return null;
+                RECT wr;
+                if (!GetWindowRect(hwnd, out wr)) return null;
+                int fullW = wr.Right - wr.Left, fullH = wr.Bottom - wr.Top;
+                if (fullW <= 0 || fullH <= 0 || fullW > 16000 || fullH > 16000) return null;
+    
+                // visible frame (without the invisible resize/shadow border)
+                RECT fr;
+                if (DwmGetWindowAttribute(hwnd, 9, out fr, Marshal.SizeOf(typeof(RECT))) != 0) fr = wr;
+                int cx = Math.Max(0, fr.Left - wr.Left), cy = Math.Max(0, fr.Top - wr.Top);
+                int cw = Math.Min(fullW - cx, fr.Right - fr.Left), ch = Math.Min(fullH - cy, fr.Bottom - fr.Top);
+                if (cw <= 0 || ch <= 0) { cx = 0; cy = 0; cw = fullW; ch = fullH; }
+    
+                screenDc = GetDC(IntPtr.Zero);
+                memDc = CreateCompatibleDC(screenDc);
+                BITMAPINFO bmi = new BITMAPINFO();
+                bmi.biSize = 40; bmi.biWidth = fullW; bmi.biHeight = -fullH; // top-down
+                bmi.biPlanes = 1; bmi.biBitCount = 32; bmi.biCompression = 0;
+                IntPtr bits;
+                dib = CreateDIBSection(screenDc, ref bmi, 0, out bits, IntPtr.Zero, 0);
+                if (dib == IntPtr.Zero || bits == IntPtr.Zero) return null;
+                oldObj = SelectObject(memDc, dib);
+    
+                if (!PrintWindow(hwnd, memDc, 2)) return null; // PW_RENDERFULLCONTENT
+                GdiFlush();
+    
+                int stride = fullW * 4;
+                BitmapSource full = BitmapSource.Create(fullW, fullH, 96, 96, PixelFormats.Bgr32, null, bits, stride * fullH, stride);
+                BitmapSource part = full;
+                if (cx != 0 || cy != 0 || cw != fullW || ch != fullH)
+                    part = new CroppedBitmap(full, new Int32Rect(cx, cy, cw, ch));
+                if (cw > MaxSnapWidth)
+                {
+                    double k = (double)MaxSnapWidth / cw;
+                    part = new TransformedBitmap(part, new ScaleTransform(k, k));
+                }
+                int w = part.PixelWidth, h = part.PixelHeight;
+                int st = w * 4;
+                byte[] buf = new byte[st * h];
+                part.CopyPixels(buf, st, 0);
+                int lit = 0, probes = 0; for (int i = 0; i < buf.Length; i += 4 * 97) { probes++; if (buf[i] > 8 || buf[i + 1] > 8 || buf[i + 2] > 8) lit++; }
+                if (probes > 0 && lit * 50 < probes) return null; // nothing came back (GPU-drawn window): let Windows animate it
+                for (int i = 3; i < buf.Length; i += 4) buf[i] = 255;
+                double rad = 8.0 * w / Math.Max(1, cw) * (fr.Right - fr.Left > 0 ? 1 : 1); int ri = (int)Math.Ceiling(rad);
+                for (int yy = 0; yy < ri && yy < h; yy++) for (int xx = 0; xx < ri && xx < w; xx++)
+                {
+                    double dx = rad - xx - 0.5, dy = rad - yy - 0.5; double dd = Math.Sqrt(dx * dx + dy * dy) - rad; if (dd <= -1) continue;
+                    byte a = (byte)(dd >= 0 ? 0 : (int)(255 * -dd));
+                    int[] ys = { yy, h - 1 - yy }, xs = { xx, w - 1 - xx };
+                    foreach (int y2 in ys) foreach (int x2 in xs) { int o = y2 * st + x2 * 4; buf[o] = (byte)(buf[o] * a / 255); buf[o + 1] = (byte)(buf[o + 1] * a / 255); buf[o + 2] = (byte)(buf[o + 2] * a / 255); buf[o + 3] = a; }
+                }
+                BitmapSource result = BitmapSource.Create(w, h, 96, 96, PixelFormats.Pbgra32, null, buf, st);
+                result.Freeze();
+                return result;
+            }
+            catch { return null; }
+            finally
+            {
+                if (memDc != IntPtr.Zero && oldObj != IntPtr.Zero) SelectObject(memDc, oldObj);
+                if (dib != IntPtr.Zero) DeleteObject(dib);
+                if (memDc != IntPtr.Zero) DeleteDC(memDc);
+                if (screenDc != IntPtr.Zero) ReleaseDC(IntPtr.Zero, screenDc);
+            }
+        }
+    
+        public static void Play(BitmapSource snap, Rect windowPx, Rect slotPx, bool restore, Action done)
+        {
+            Play(snap, windowPx, slotPx, restore, null, done);
+        }
+    
+        /// <summary>firstFrame (optional) runs once the first frame is on screen: hide the real window (minimize)
+        /// or nothing (restore). done runs when finished or on any failure; for restore, show the real window in done.</summary>
+        public static void Play(BitmapSource snap, Rect windowPx, Rect slotPx, bool restore, Action firstFrame, Action done)
+        {
+            GenieRun run = null;
+            try
+            {
+                if (snap == null || windowPx.Width < 2 || windowPx.Height < 2) { Fire(firstFrame); Fire(done); return; }
+                run = new GenieRun(snap, windowPx, slotPx, restore, firstFrame, done);
+                run.Start();
+            }
+            catch
+            {
+                if (run != null) run.Abort(); else { Fire(firstFrame); Fire(done); }
+            }
+        }
+    
+        static void Fire(Action a)
+        {
+            if (a == null) return;
+            try { a(); } catch { }
+        }
+    
+        // ---------- math ----------
+        static double Clamp(double x) { return x < 0 ? 0 : (x > 1 ? 1 : x); }
+        static double Smooth(double x) { x = Clamp(x); return x * x * (3 - 2 * x); }
+        static double Bend(double t) { return Smooth(t / 0.5); }
+        static double Slide(double t) { double x = Clamp((t - 0.15) / 0.85); return x * x; }
+    
+        // ---------- run ----------
+        sealed class GenieRun
+        {
+            readonly Rect W, S;
+            readonly bool restore;
+            readonly double duration;
+            Action firstFrame, done;
+            BitmapSource snap;
+            CroppedBitmap[] strips;
+            double[] srcTop, srcBot;
+            int n;
+            Window win;
+            Surface surface;
+            Matrix toDip;
+            double originX, originY;
+            Stopwatch clock = new Stopwatch();
+            TimeSpan lastRender = TimeSpan.MinValue;
+            bool attached, finished, shownFirst;
+            // stats
+            int frames; double buildSum, intervalSum, intervalMax; long lastTicks;
+    
+            public GenieRun(BitmapSource snap, Rect w, Rect s, bool restore, Action firstFrame, Action done)
+            {
+                this.snap = snap; W = w; S = s; this.restore = restore; this.firstFrame = firstFrame; this.done = done;
+                duration = restore ? RestoreSeconds : MinimizeSeconds;
+                int ph = snap.PixelHeight;
+                n = Math.Max(1, Math.Min(MaxStrips, ph));
+                strips = new CroppedBitmap[n];
+                srcTop = new double[n]; srcBot = new double[n];
+                int pw = snap.PixelWidth;
+                for (int i = 0; i < n; i++)
+                {
+                    int y0 = (int)Math.Round((double)i * ph / n);
+                    int y1 = (int)Math.Round((double)(i + 1) * ph / n);
+                    if (y1 <= y0) y1 = Math.Min(ph, y0 + 1);
+                    if (y0 >= ph) y0 = ph - 1;
+                    CroppedBitmap cb = new CroppedBitmap(snap, new Int32Rect(0, y0, pw, Math.Max(1, y1 - y0)));
+                    cb.Freeze();
+                    strips[i] = cb;
+                    srcTop[i] = (double)i / n; srcBot[i] = (double)(i + 1) / n;
+                }
+            }
+    
+            public void Start()
+            {
+                int vx = GetSystemMetrics(76), vy = GetSystemMetrics(77), vw = GetSystemMetrics(78), vh = GetSystemMetrics(79);
+                if (vw <= 0 || vh <= 0) { vx = 0; vy = 0; vw = 1920; vh = 1080; }
+                // shrink the overlay to the bounding box of window+slot (less layered-window memory than the whole virtual screen)
+                int bx0 = (int)Math.Floor(Math.Min(W.Left, S.Left)) - 16, by0 = (int)Math.Floor(Math.Min(W.Top, S.Top)) - 16;
+                int bx1 = (int)Math.Ceiling(Math.Max(W.Right, S.Right)) + 16, by1 = (int)Math.Ceiling(Math.Max(W.Bottom, S.Bottom)) + 16;
+                bx0 = Math.Max(bx0, vx); by0 = Math.Max(by0, vy); bx1 = Math.Min(bx1, vx + vw); by1 = Math.Min(by1, vy + vh);
+                if (bx1 - bx0 > 8 && by1 - by0 > 8) { vx = bx0; vy = by0; vw = bx1 - bx0; vh = by1 - by0; }
+                originX = vx; originY = vy;
+                surface = new Surface();
+                win = new Window();
+                win.WindowStyle = WindowStyle.None;
+                win.ResizeMode = ResizeMode.NoResize;
+                win.AllowsTransparency = true;
+                win.Background = Brushes.Transparent;
+                win.Topmost = true;
+                win.ShowActivated = false;
+                win.ShowInTaskbar = false;
+                win.WindowStartupLocation = WindowStartupLocation.Manual;
+                win.UseLayoutRounding = false;
+                win.SnapsToDevicePixels = false;
+                win.Content = surface;
+                RenderOptions.SetBitmapScalingMode(surface, BitmapScalingMode.Linear);
+                RenderOptions.SetEdgeMode(surface, EdgeMode.Aliased);
+    
+                win.SourceInitialized += delegate
+                {
+                    try
+                    {
+                        WindowInteropHelper wih = new WindowInteropHelper(win);
+                        IntPtr h = wih.Handle;
+                        HwndSource src = HwndSource.FromHwnd(h);
+                        toDip = src.CompositionTarget.TransformFromDevice;
+                        Point p0 = toDip.Transform(new Point(0, 0));
+                        Point sz = toDip.Transform(new Point(vw, vh));
+                        win.Left = p0.X + toDip.Transform(new Point(vx, vy)).X;
+                        win.Top = toDip.Transform(new Point(vx, vy)).Y;
+                        win.Width = sz.X; win.Height = sz.Y;
+                        long ex = GetStyle(h, -20).ToInt64();
+                        ex |= 0x20L | 0x80000L | 0x08000000L | 0x80L; // TRANSPARENT|LAYERED|NOACTIVATE|TOOLWINDOW
+                        SetStyle(h, -20, new IntPtr(ex));
+                        SetWindowPos(h, new IntPtr(-1), vx, vy, vw, vh, 0x0010 | 0x0040); // NOACTIVATE|SHOWWINDOW
+                    }
+                    catch { }
+                };
+    
+                // matrix: pixel (screen) -> overlay DIP
+                toDip = Matrix.Identity;
+                win.Loaded += delegate
+                {
+                    try
+                    {
+                        HwndSource src = HwndSource.FromHwnd(new WindowInteropHelper(win).Handle);
+                        if (src != null && src.CompositionTarget != null) toDip = src.CompositionTarget.TransformFromDevice;
+                    }
+                    catch { }
+                };
+    
+                // Prime matrix from the system DPI so the very first frame is already right.
+                try
+                {
+                    IntPtr dc = GetDC(IntPtr.Zero);
+                    int dpi = GetDeviceCaps(dc, 88);
+                    ReleaseDC(IntPtr.Zero, dc);
+                    if (dpi > 0) { double k = 96.0 / dpi; toDip = new Matrix(k, 0, 0, k, 0, 0); }
+                }
+                catch { }
+    
+                Draw(restore ? 1.0 : 0.0);
+                win.Show();
+                // refresh matrix with the real one and redraw the initial state
+                try
+                {
+                    HwndSource src = HwndSource.FromHwnd(new WindowInteropHelper(win).Handle);
+                    if (src != null && src.CompositionTarget != null) toDip = src.CompositionTarget.TransformFromDevice;
+                }
+                catch { }
+                Draw(restore ? 1.0 : 0.0);
+    
+                clock.Start();
+                CompositionTarget.Rendering += OnRendering;
+                attached = true;
+            }
+    
+            int holdTicks;
+            void OnRendering(object sender, EventArgs e)
+            {
+                if (finished) return;
+                try
+                {
+                    RenderingEventArgs ra = e as RenderingEventArgs;
+                    if (ra != null)
+                    {
+                        if (ra.RenderingTime == lastRender) return; // same frame, skip duplicate
+                        lastRender = ra.RenderingTime;
+                    }
+                    if (!shownFirst)
+                    {
+                        // hold the still copy over the real window for a few frames: the layered overlay is only on screen
+                        // a frame or two after the first tick, and hiding the real window earlier flashes the desktop
+                        if (++holdTicks < 4) return;
+                        shownFirst = true;
+                        Action f = firstFrame; firstFrame = null; Fire(f);
+                        clock.Restart();
+                        lastTicks = Stopwatch.GetTimestamp();
+                        return;
+                    }
+                    double p = clock.Elapsed.TotalSeconds / duration;
+                    bool last = p >= 1.0;
+                    if (p > 1.0) p = 1.0;
+                    double t = restore ? 1.0 - p : p;
+    
+                    long now = Stopwatch.GetTimestamp();
+                    double iv = (now - lastTicks) * 1000.0 / Stopwatch.Frequency;
+                    lastTicks = now;
+                    if (frames > 0) { intervalSum += iv; if (iv > intervalMax) intervalMax = iv; }
+    
+                    long a = Stopwatch.GetTimestamp();
+                    Draw(t);
+                    buildSum += (Stopwatch.GetTimestamp() - a) * 1000.0 / Stopwatch.Frequency;
+                    frames++;
+    
+                    if (last) Finish();
+                }
+                catch { Abort(); }
+            }
+    
+            void Draw(double t)
+            {
+                double bend = Bend(t);
+                double shift = Slide(t) * Math.Max(0, S.Bottom - W.Top);
+                double height = W.Bottom - W.Top;
+                double denom = S.Top - W.Top;
+                using (DrawingContext dc = surface.Visual.RenderOpen())
+                {
+                    Matrix m = Matrix.Identity;
+                    m.Translate(-originX, -originY);
+                    m.Append(toDip);
+                    dc.PushTransform(new MatrixTransform(m));
+                    for (int i = 0; i < n; i++)
+                    {
+                        double top = W.Top + srcTop[i] * height + shift;
+                        double bottom = Math.Min(W.Top + srcBot[i] * height + shift, S.Bottom);
+                        if (top >= S.Bottom) continue; // hidden
+                        double y = (top + bottom) * 0.5;
+                        double along = denom > 1 ? Clamp((y - W.Top) / denom) : 1.0;
+                        double curve = (1 - Math.Cos(Math.PI * along)) * 0.5 * bend;
+                        double left = W.Left + (S.Left - W.Left) * curve;
+                        double right = W.Right + (S.Right - W.Right) * curve;
+                        double h = bottom - top;
+                        if (h <= 0 || right - left <= 0) continue;
+                        dc.DrawImage(strips[i], new Rect(left, top, right - left, h + 0.6));
+                    }
+                    dc.Pop();
+                }
+            }
+    
+            void Finish()
+            {
+                if (finished) return;
+                finished = true;
+                Detach();
+                if (frames > 0)
+                    LastStats = string.Format("{0} frames={1} build_avg={2:F3}ms interval_avg={3:F2}ms interval_max={4:F2}ms strips={5}",
+                        restore ? "restore" : "minimize", frames, buildSum / frames, frames > 1 ? intervalSum / (frames - 1) : 0, intervalMax, n);
+                Action d = done; done = null;
+                Fire(d); // caller shows/hides the real window first; the overlay stays a moment so the window can paint under it (no flash)
+                DispatcherTimer late = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(restore ? 110 : 40) };
+                late.Tick += delegate { late.Stop(); Cleanup(); }; late.Start();
+            }
+    
+            public void Abort()
+            {
+                if (finished) return;
+                finished = true;
+                Detach();
+                Action f = firstFrame; firstFrame = null; Fire(f);
+                Action d = done; done = null; Fire(d);
+                Cleanup();
+            }
+    
+            void Detach()
+            {
+                if (attached) { CompositionTarget.Rendering -= OnRendering; attached = false; }
+            }
+    
+            void Cleanup()
+            {
+                try
+                {
+                    Detach();
+                    if (surface != null) { using (DrawingContext dc = surface.Visual.RenderOpen()) { } }
+                    if (win != null) { win.Content = null; win.Close(); }
+                }
+                catch { }
+                win = null; surface = null; strips = null; snap = null;
+            }
+        }
+    
+        // One DrawingVisual hosted in a lightweight element: no layout pass per frame.
+        sealed class Surface : FrameworkElement
+        {
+            public readonly DrawingVisual Visual = new DrawingVisual();
+            public Surface()
+            {
+                IsHitTestVisible = false;
+                AddVisualChild(Visual);
+            }
+            protected override int VisualChildrenCount { get { return 1; } }
+            protected override Visual GetVisualChild(int index) { return Visual; }
+        }
+    
+        // ---------- interop ----------
+        [StructLayout(LayoutKind.Sequential)]
+        struct RECT { public int Left, Top, Right, Bottom; }
+    
+        [StructLayout(LayoutKind.Sequential)]
+        struct BITMAPINFO
+        {
+            public int biSize, biWidth, biHeight;
+            public short biPlanes, biBitCount;
+            public int biCompression, biSizeImage, biXPelsPerMeter, biYPelsPerMeter, biClrUsed, biClrImportant;
+            public int bmiColors;
+        }
+    
+        static IntPtr GetStyle(IntPtr h, int idx)
+        {
+            return IntPtr.Size == 8 ? GetWindowLongPtr64(h, idx) : new IntPtr(GetWindowLong32(h, idx));
+        }
+        static void SetStyle(IntPtr h, int idx, IntPtr v)
+        {
+            if (IntPtr.Size == 8) SetWindowLongPtr64(h, idx, v); else SetWindowLong32(h, idx, v.ToInt32());
+        }
+    
+        [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] static extern IntPtr GetWindowLongPtr64(IntPtr h, int i);
+        [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")] static extern IntPtr SetWindowLongPtr64(IntPtr h, int i, IntPtr v);
+        [DllImport("user32.dll", EntryPoint = "GetWindowLongW")] static extern int GetWindowLong32(IntPtr h, int i);
+        [DllImport("user32.dll", EntryPoint = "SetWindowLongW")] static extern int SetWindowLong32(IntPtr h, int i, int v);
+        [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
+        [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RECT r);
+        [DllImport("user32.dll")] static extern bool PrintWindow(IntPtr h, IntPtr hdc, uint flags);
+        [DllImport("user32.dll")] static extern IntPtr GetDC(IntPtr h);
+        [DllImport("user32.dll")] static extern int ReleaseDC(IntPtr h, IntPtr dc);
+        [DllImport("user32.dll")] static extern int GetSystemMetrics(int i);
+        [DllImport("gdi32.dll")] static extern int GetDeviceCaps(IntPtr dc, int i);
+        [DllImport("gdi32.dll")] static extern IntPtr CreateCompatibleDC(IntPtr dc);
+        [DllImport("gdi32.dll")] static extern IntPtr CreateDIBSection(IntPtr dc, ref BITMAPINFO bmi, uint usage, out IntPtr bits, IntPtr section, uint offset);
+        [DllImport("gdi32.dll")] static extern IntPtr SelectObject(IntPtr dc, IntPtr o);
+        [DllImport("gdi32.dll")] static extern bool DeleteObject(IntPtr o);
+        [DllImport("gdi32.dll")] static extern bool DeleteDC(IntPtr dc);
+        [DllImport("gdi32.dll")] static extern bool GdiFlush();
+        [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int attr, out RECT r, int size);
     }
 }

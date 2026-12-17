@@ -18,9 +18,14 @@ namespace StruturaSetup
 {
     static class Program
     {
-        public const string Ver = "0.4.6";
+        public const string Ver = "0.5.0";
         const string UKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\StruturaOS", RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool MoveFileEx(string a, string b, int flags);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindow(string cls, string win);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, string win);
+        [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int cmd);
+        [DllImport("shell32.dll")] static extern uint SHAppBarMessage(uint msg, ref APPBARDATA d);
+        [StructLayout(LayoutKind.Sequential)] struct APPBARDATA { public int cbSize; public IntPtr hWnd; public uint uCallbackMessage; public uint uEdge; public int L, T, R, B; public IntPtr lParam; }
 
         static string DefaultDir { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs\\StruturaOS"); } }
         static string StartMenu { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "StruturaOS.lnk"); } }
@@ -87,6 +92,21 @@ namespace StruturaSetup
             if (launch) Process.Start(new ProcessStartInfo(exe) { WorkingDirectory = dir, UseShellExecute = false });
         }
 
+        // Shows the Windows taskbar (primary + secondary) and clears the auto-hide flag the app sets, mirroring StruturaOS.cs Taskbar.Restore.
+        static void RestoreTaskbar()
+        {
+            IntPtr tray = FindWindow("Shell_TrayWnd", null);
+            if (tray != IntPtr.Zero)
+            {
+                ShowWindow(tray, 5); // SW_SHOW
+                APPBARDATA d = new APPBARDATA(); d.cbSize = Marshal.SizeOf(typeof(APPBARDATA)); d.hWnd = tray;
+                uint cur = SHAppBarMessage(4, ref d); // ABM_GETSTATE
+                if ((cur & 1u) != 0) { d.lParam = new IntPtr(cur & ~1u); SHAppBarMessage(10, ref d); } // ABM_SETSTATE: drop ABS_AUTOHIDE
+            }
+            IntPtr sec = IntPtr.Zero;
+            while ((sec = FindWindowEx(IntPtr.Zero, sec, "Shell_SecondaryTrayWnd", null)) != IntPtr.Zero) ShowWindow(sec, 5);
+        }
+
         static int UninstallRun(string dir, bool silent)
         {
             Thread.Sleep(600);
@@ -99,6 +119,7 @@ namespace StruturaSetup
             string exe = Path.Combine(dir, "StruturaOS.exe");
             StopApp();
             if (File.Exists(exe)) { try { Process p = Process.Start(new ProcessStartInfo(exe, "--restore") { UseShellExecute = false }); if (p != null) p.WaitForExit(8000); } catch { } } // brings the Windows taskbar back
+            RestoreTaskbar(); // the installer does it itself too, in case the app was killed or --restore did not run
             foreach (string f in new string[] { StartMenu, Desktop }) { try { File.Delete(f); } catch { } }
             try { Registry.CurrentUser.DeleteSubKeyTree(UKey, false); } catch { }
             try { using (RegistryKey r = Registry.CurrentUser.OpenSubKey(RunKey, true)) { if (r != null) r.DeleteValue("StruturaOS", false); } } catch { }
