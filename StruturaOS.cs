@@ -143,6 +143,8 @@ namespace StruturaOS
     {
         public static string Dir = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "StruturaOS");
         public static int Size = 44, Mag = 72, Margin = 6; public static bool AutoHide, Notch;
+        public static string Anim = "normal";
+        public static void ApplyAnim() { Genie.Speed = Anim == "fast" ? 0.6 : Anim == "slow" ? 1.6 : 1.0; }
         public static bool HideTaskbar = true;
         public static string Hotkey = "alt+space";
         public static List<Pin> Pins = new List<Pin>();
@@ -151,7 +153,7 @@ namespace StruturaOS
         {
             Directory.CreateDirectory(Dir);
             string f = System.IO.Path.Combine(Dir, "config.txt");
-            if (!File.Exists(f)) File.WriteAllText(f, "# StruturaOS settings\r\nsize=44\r\nmagnified=72\r\ndock_margin=6\r\ndock_autohide=0\r\nnotch=0\r\nhide_taskbar=1\r\nhotkey=alt+space\r\n");
+            if (!File.Exists(f)) File.WriteAllText(f, "# StruturaOS settings\r\nsize=44\r\nmagnified=72\r\ndock_margin=6\r\ndock_autohide=0\r\nnotch=0\r\nhide_taskbar=1\r\nhotkey=alt+space\r\ngenie=normal\r\n");
             foreach (string raw in File.ReadAllLines(f))
             {
                 string l = raw.Trim(); if (l.StartsWith("#") || l.IndexOf('=') < 0) continue;
@@ -160,6 +162,7 @@ namespace StruturaOS
                 else if (k == "magnified" && int.TryParse(v, out n)) Mag = Math.Max(Size, Math.Min(160, n));
                 else if (k == "hide_taskbar") HideTaskbar = v != "0"; else if (k == "dock_autohide") AutoHide = v == "1"; else if (k == "notch") Notch = v == "1"; else if (k == "dock_margin" && int.TryParse(v, out n)) Margin = Math.Max(0, Math.Min(60, n));
                 else if (k == "hotkey") Hotkey = v.ToLower();
+                else if (k == "genie") { string g = v.ToLower(); Anim = g == "off" || g == "fast" || g == "slow" ? g : "normal"; }
             }
             string d = System.IO.Path.Combine(Dir, "dock.txt");
             try { if (File.Exists(d) && new FileInfo(d).Length < 10 && File.Exists(d + ".bak")) File.Copy(d + ".bak", d, true); else if (!File.Exists(d) && File.Exists(d + ".bak")) File.Copy(d + ".bak", d); } catch { }
@@ -172,10 +175,11 @@ namespace StruturaOS
                 pin.Name = p[0].Trim(); pin.Path = p.Length > 1 ? p[1].Trim() : ""; pin.Args = p.Length > 2 ? p[2].Trim() : ""; pin.Match = p.Length > 3 ? p[3].Trim() : "";
                 Pins.Add(pin);
             }
+            ApplyAnim();
         }
         public static void SaveConfig()
         {
-            File.WriteAllText(System.IO.Path.Combine(Dir, "config.txt"), "# StruturaOS settings (restart after editing)\r\nsize=" + Size + "\r\nmagnified=" + Mag + "\r\ndock_margin=" + Margin + "\r\ndock_autohide=" + (AutoHide ? 1 : 0) + "\r\nnotch=" + (Notch ? 1 : 0) + "\r\nhide_taskbar=" + (HideTaskbar ? 1 : 0) + "\r\nhotkey=" + Hotkey + "\r\n");
+            File.WriteAllText(System.IO.Path.Combine(Dir, "config.txt"), "# StruturaOS settings (restart after editing)\r\nsize=" + Size + "\r\nmagnified=" + Mag + "\r\ndock_margin=" + Margin + "\r\ndock_autohide=" + (AutoHide ? 1 : 0) + "\r\nnotch=" + (Notch ? 1 : 0) + "\r\nhide_taskbar=" + (HideTaskbar ? 1 : 0) + "\r\nhotkey=" + Hotkey + "\r\ngenie=" + Anim + "\r\n");
         }
         public static void SavePins()
         {
@@ -499,6 +503,7 @@ namespace StruturaOS
     {
         public static bool Light, Snapshot, Hidden;
         public static double Scale = 1;
+        public static bool GenieOn { get { return Cfg.Anim != "off"; } }
         public static bool Disabled;
         const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
         public static bool AutoStart { get { try { using (RegistryKey k = Registry.CurrentUser.OpenSubKey(RunKey)) return k != null && k.GetValue("StruturaOS") != null; } catch { return false; } } }
@@ -509,7 +514,7 @@ namespace StruturaOS
         {
             if (on == !Disabled) return; Disabled = !on;
             if (on) { if (Cfg.HideTaskbar) Taskbar.Hide(); Bar.Enable(); Dock.Enable(); }
-            else { Bar.Disable(); Dock.Disable(); Taskbar.Restore(); }
+            else { UncalmAll(); Bar.Disable(); Dock.Disable(); Taskbar.Restore(); }
             if (AppWin.Cur != null) AppWin.Cur.Sync();
         }
         public static void TrayMenu()
@@ -787,8 +792,8 @@ namespace StruturaOS
             if (e.Wins.Count > 0)
             {
                 IntPtr fg = N.GetForegroundWindow(); WinInfo f = e.Wins.FirstOrDefault(delegate (WinInfo w) { return w.H == fg; });
-                if (f != null) { if (!GenieMin(e, f.H)) N.ShowWindow(f.H, 6); }
-                else { IntPtr h0 = e.Wins[0].H; if (!(N.IsIconic(h0) && GenieRestore(e, h0))) N.Focus(h0); }
+                if (f != null) { if (!(GenieOn && GenieMin(e, f.H))) N.ShowWindow(f.H, 6); }
+                else { IntPtr h0 = e.Wins[0].H; if (!(N.IsIconic(h0) && GenieOn && GenieRestore(e, h0))) N.Focus(h0); }
             }
             else if (e.Path.Length > 0)
             {
@@ -823,6 +828,99 @@ namespace StruturaOS
         [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int a, out N.RECT r, int size);
         static bool genieBusy; static List<KeyValuePair<IntPtr, KeyValuePair<BitmapSource, Rect>>> snaps = new List<KeyValuePair<IntPtr, KeyValuePair<BitmapSource, Rect>>>();
         static void NoTransitions(IntPtr h, bool off) { int v = off ? 1 : 0; try { N.DwmSetWindowAttribute(h, 3, ref v, 4); } catch { } }
+        // Windows starts its own minimize animation before anyone hears of the minimize, so for the window's own minimize button
+        // to play the genie, the system animation is kept off in advance for the Dock's windows (as Muelle does).
+        static HashSet<IntPtr> calmed = new HashSet<IntPtr>();
+        static Dictionary<IntPtr, KeyValuePair<Rect, Rect>> lastRect = new Dictionary<IntPtr, KeyValuePair<Rect, Rect>>(); // window rect, visible frame
+        static void AfterGenie(IntPtr h) { if (!GenieOn || Disabled) NoTransitions(h, false); }
+        public static void CalmWindows(List<Entry> list)
+        {
+            if (!GenieOn || Disabled || Snapshot) { UncalmAll(); return; }
+            HashSet<IntPtr> now = new HashSet<IntPtr>();
+            foreach (Entry e in list) foreach (WinInfo w in e.Wins)
+            {
+                now.Add(w.H); NoTransitions(w.H, true); calmed.Add(w.H); // re-asserted every time: some apps reset it
+                if (N.IsIconic(w.H) || !N.IsWindowVisible(w.H)) continue;
+                N.RECT r, f; if (!N.GetWindowRect(w.H, out r)) continue; if (DwmGetWindowAttribute(w.H, 9, out f, 16) != 0) f = r;
+                lastRect[w.H] = new KeyValuePair<Rect, Rect>(new Rect(new Point(r.L, r.T), new Point(r.R, r.B)), new Rect(new Point(f.L, f.T), new Point(f.R, f.B)));
+            }
+            foreach (IntPtr h in calmed.Where(delegate (IntPtr x) { return !now.Contains(x); }).ToList()) { if (N.IsWindow(h)) NoTransitions(h, false); calmed.Remove(h); }
+            foreach (IntPtr h in lastRect.Keys.Where(delegate (IntPtr x) { return !now.Contains(x); }).ToList()) lastRect.Remove(h);
+            Arm();
+        }
+        public static void UncalmAll() { HideStandIn(); foreach (IntPtr h in calmed) if (N.IsWindow(h)) NoTransitions(h, false); calmed.Clear(); }
+        // stand-in: a live DWM copy of the minimized window, shown where it was until the genie's first frame covers it
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr CreateWindowEx(int ex, string cls, string name, uint style, int x, int y, int w, int h, IntPtr parent, IntPtr menu, IntPtr inst, IntPtr param);
+        [DllImport("user32.dll")] static extern bool SetLayeredWindowAttributes(IntPtr h, uint key, byte alpha, uint flags);
+        static IntPtr standIn, standThumb, armedSrc; static Rect armedRect = Rect.Empty;
+        static bool EnsureHost()
+        {
+            if (standIn != IntPtr.Zero && N.IsWindow(standIn)) return true;
+            // layered, click-through, no redirection bitmap: DWM has nothing of it to draw but the thumbnail
+            standIn = CreateWindowEx(0x80000 | 0x20 | 0x80 | 0x8000000 | 0x8 | 0x200000, "Static", "", 0x80000000, 0, 0, 1, 1, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
+            if (standIn == IntPtr.Zero) return false; SetLayeredWindowAttributes(standIn, 0, 255, 2); return true;
+        }
+        static void ThumbProps(Rect win, bool visible)
+        {
+            N.DTP d = new N.DTP(); d.Flags = 1 | 4 | 8 | 0x10; d.Dest.R = (int)Math.Round(win.Width); d.Dest.B = (int)Math.Round(win.Height); d.Opacity = 255; d.Visible = visible ? 1 : 0; d.OnlyClient = 0;
+            N.DwmUpdateThumbnailProperties(standThumb, ref d);
+        }
+        static void PlaceHost(Rect win) { N.SetWindowPos(standIn, Dock.Handle, (int)Math.Round(win.X), (int)Math.Round(win.Y), (int)Math.Round(win.Width), (int)Math.Round(win.Height), 0x10 | 0x40); } // just under the Dock
+        // The front window's copy waits in the (empty, invisible) host before any minimize, so at the minimize only one call
+        // makes it visible: otherwise the desktop shows for a moment between the window vanishing and its copy appearing.
+        static void Arm()
+        {
+            if (genieBusy || Dock == null) return;
+            IntPtr h = N.GetForegroundWindow(); KeyValuePair<Rect, Rect> wr;
+            if (!GenieOn || Disabled || Hidden || !calmed.Contains(h) || N.IsIconic(h) || !lastRect.TryGetValue(h, out wr)) { HideStandIn(); return; }
+            if (h == armedSrc && wr.Key == armedRect && standThumb != IntPtr.Zero) return;
+            if (!EnsureHost()) return;
+            if (h != armedSrc || standThumb == IntPtr.Zero)
+            {
+                if (standThumb != IntPtr.Zero) { N.DwmUnregisterThumbnail(standThumb); standThumb = IntPtr.Zero; }
+                if (N.DwmRegisterThumbnail(standIn, h, out standThumb) != 0) { standThumb = IntPtr.Zero; armedSrc = IntPtr.Zero; return; }
+            }
+            armedSrc = h; armedRect = wr.Key; ThumbProps(wr.Key, false); PlaceHost(wr.Key);
+        }
+        static bool ShowStandIn(IntPtr src, Rect win)
+        {
+            if (src == armedSrc && standThumb != IntPtr.Zero) { ThumbProps(win, true); if (win != armedRect) PlaceHost(win); return true; }
+            if (!EnsureHost()) return false;
+            if (standThumb != IntPtr.Zero) N.DwmUnregisterThumbnail(standThumb);
+            if (N.DwmRegisterThumbnail(standIn, src, out standThumb) != 0) { standThumb = IntPtr.Zero; return false; }
+            armedSrc = src; ThumbProps(win, true); PlaceHost(win); return true;
+        }
+        static void HideStandIn() { if (standThumb != IntPtr.Zero) { N.DwmUnregisterThumbnail(standThumb); standThumb = IntPtr.Zero; } armedSrc = IntPtr.Zero; armedRect = Rect.Empty; if (standIn != IntPtr.Zero) N.ShowWindow(standIn, 0); }
+        // a Dock window was minimized by its own button (or by Windows): fly it into its Dock icon
+        public static void OnMinimizeStart(IntPtr h)
+        {
+            if (!GenieOn || genieBusy || Dock == null || Disabled || Hidden || !calmed.Contains(h)) return;
+            KeyValuePair<Rect, Rect> wr; if (!lastRect.TryGetValue(h, out wr)) return;
+            Entry e = Dock.EntryOf(h); if (e == null) return;
+            Rect slot = Dock.SlotRectPx(e); if (slot.IsEmpty) return;
+            Rect win = wr.Key, frame = wr.Value; if (frame.Width < 80 || frame.Height < 60) return;
+            try
+            {
+                genieBusy = true;
+                if (!ShowStandIn(h, win)) { HideStandIn(); genieBusy = false; return; }
+                DispatcherTimer t = new DispatcherTimer(DispatcherPriority.Send) { Interval = TimeSpan.FromMilliseconds(34) }; // two frames: the stand-in is on screen
+                t.Tick += delegate
+                {
+                    t.Stop(); BitmapSource snap = null;
+                    try { snap = Genie.CaptureScreen(frame); } catch { }
+                    if (snap == null) { HideStandIn(); genieBusy = false; return; }
+                    Genie.Play(snap, frame, slot, false, delegate { HideStandIn(); }, delegate
+                    {
+                        HideStandIn(); genieBusy = false;
+                        snaps.RemoveAll(delegate (KeyValuePair<IntPtr, KeyValuePair<BitmapSource, Rect>> k) { return k.Key == h; });
+                        snaps.Add(new KeyValuePair<IntPtr, KeyValuePair<BitmapSource, Rect>>(h, new KeyValuePair<BitmapSource, Rect>(Half(snap), frame))); while (snaps.Count > 2) snaps.RemoveAt(0);
+                        Program.TrimSoon();
+                    });
+                };
+                t.Start();
+            }
+            catch (Exception ex) { HideStandIn(); genieBusy = false; Program.LogError("genie: " + ex.Message); }
+        }
         static bool GenieMin(Entry e, IntPtr h)
         {
             if (genieBusy || Dock == null) return false;
@@ -835,14 +933,14 @@ namespace StruturaOS
                 genieBusy = true; NoTransitions(h, true);
                 Genie.Play(snap, win, slot, false, delegate { N.ShowWindow(h, 6); }, delegate
                 {
-                    NoTransitions(h, false); genieBusy = false;
+                    AfterGenie(h); genieBusy = false;
                     snaps.RemoveAll(delegate (KeyValuePair<IntPtr, KeyValuePair<BitmapSource, Rect>> k) { return k.Key == h; });
                     snaps.Add(new KeyValuePair<IntPtr, KeyValuePair<BitmapSource, Rect>>(h, new KeyValuePair<BitmapSource, Rect>(Half(snap), win))); while (snaps.Count > 2) snaps.RemoveAt(0);
                     Program.TrimSoon();
                 });
                 return true;
             }
-            catch (Exception ex) { genieBusy = false; NoTransitions(h, false); Program.LogError("genie: " + ex.Message); return false; }
+            catch (Exception ex) { genieBusy = false; AfterGenie(h); Program.LogError("genie: " + ex.Message); return false; }
         }
         // a half-size copy is plenty for a window that is moving fast, and costs a quarter of the memory
         static BitmapSource Half(BitmapSource b)
@@ -861,12 +959,12 @@ namespace StruturaOS
                 Genie.Play(snap, win, slot, true, null, delegate
                 {
                     N.Focus(h); genieBusy = false;
-                    DispatcherTimer t = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(350) }; t.Tick += delegate { t.Stop(); NoTransitions(h, false); }; t.Start();
+                    DispatcherTimer t = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(350) }; t.Tick += delegate { t.Stop(); AfterGenie(h); }; t.Start();
                     Program.TrimSoon();
                 });
                 return true;
             }
-            catch (Exception ex) { genieBusy = false; NoTransitions(h, false); Program.LogError("genie: " + ex.Message); return false; }
+            catch (Exception ex) { genieBusy = false; AfterGenie(h); Program.LogError("genie: " + ex.Message); return false; }
         }
         public static void Quit(Entry e) { foreach (WinInfo w in e.Wins) N.PostMessage(w.H, 0x10, IntPtr.Zero, IntPtr.Zero); }
         public static void PinEntry(Entry e) { string aum = e.Wins.Count > 0 ? Icons.Aumid(e.Wins[0].H) : ""; if (aum.Length > 0 && (e.Path.Length == 0 || e.Path.IndexOf("\\WindowsApps\\", StringComparison.OrdinalIgnoreCase) >= 0)) { Pin sp = new Pin(); sp.Name = e.Name; Icons.SaveLogo(e.Name, e.Path); sp.Path = "shell:AppsFolder\\" + aum; sp.Match = "aumid:" + aum; if (!Cfg.Pins.Any(delegate (Pin q) { return q.Path == sp.Path; })) { Cfg.Pins.Add(sp); Cfg.SavePins(); Dock.Refresh(true); } return; } if (Cfg.Pins.Any(delegate (Pin q) { return string.Equals(NormPkg(q.Path), NormPkg(e.Path), StringComparison.OrdinalIgnoreCase); })) return; Pin p = new Pin(); p.Name = e.Name; p.Path = e.Path; Cfg.Pins.Add(p); Cfg.SavePins(); Dock.Refresh(true); }
@@ -1318,7 +1416,7 @@ namespace StruturaOS
 
         public void Refresh(bool force)
         {
-            List<WinInfo> wins = Sh.EnumWins(); Sh.Wins = wins; entries = Sh.Build(wins);
+            List<WinInfo> wins = Sh.EnumWins(); Sh.Wins = wins; entries = Sh.Build(wins); Sh.CalmWindows(entries);
             string s = string.Join("|", entries.Select(delegate (Entry e) { return KeyOf(e) + ":" + (e.Wins.Count > 0 ? 1 : 0); }).ToArray());
             if (s == sig && !force) { pendingSig = ""; UpdateDots(); return; }
             if (!force && s != pendingSig && slots.Count > 0) { pendingSig = s; Program.Poke(); return; } // changes must be seen twice in a row: avoids flicker from half-created windows
@@ -1339,6 +1437,7 @@ namespace StruturaOS
             if (t == null) { sl.Badge.Visibility = Visibility.Collapsed; return; }
             sl.BadgeText.Text = t; sl.Badge.Visibility = Visibility.Visible;
         }
+        public Entry EntryOf(IntPtr h) { foreach (Entry e in entries) foreach (WinInfo w in e.Wins) if (w.H == h) return e; return null; }
         public Rect SlotRectPx(Entry e)
         {
             foreach (Slot sl in slots)
@@ -1943,7 +2042,7 @@ namespace StruturaOS
     // ------------------------------------------------------------------ updates straight from GitHub releases
     static class Updater
     {
-        public const string Ver = "0.5.0"; const string Repo = "Guii28/StruturaOS";
+        public const string Ver = "0.5.1"; const string Repo = "Guii28/StruturaOS";
         public static string Latest = "", Url = "", Sha = "", Msg = ""; public static bool Available, Busy;
         static string Stamp { get { return System.IO.Path.Combine(Cfg.Dir, "update-check.txt"); } }
         public static bool DueToday() { try { return !File.Exists(Stamp) || (DateTime.Now - File.GetLastWriteTime(Stamp)).TotalHours > 24; } catch { return true; } }
@@ -2025,7 +2124,10 @@ namespace StruturaOS
             StackPanel sizes = new StackPanel { Orientation = Orientation.Horizontal }; int[] sz = { 32, 38, 44, 52, 60 }; string[] nm = { "XS", "S", "M", "L", "XL" };
             for (int i = 0; i < sz.Length; i++) { int v = sz[i]; Border b = new Border { Padding = new Thickness(9, 4, 9, 4), Margin = new Thickness(3, 0, 0, 0), CornerRadius = new CornerRadius(7), Cursor = Cursors.Hand, Child = new TextBlock { Text = nm[i], FontSize = 12, FontWeight = FontWeights.SemiBold } }; b.MouseLeftButtonUp += delegate { Sh.Dock.SetSize(v); Sync(); };
                 syncs.Add(delegate { bool on = Cfg.Size == v; b.Background = on ? accent : Brushes.Transparent; ((TextBlock)b.Child).Foreground = on ? Brushes.White : fg; }); sizes.Children.Add(b); }
-            sp.Children.Add(Group(Row("Icon size", "", sizes, false), Row("Hide automatically", "Slides away when you are not using it  (Win+Alt+D)", Switch(delegate { return Cfg.AutoHide; }, delegate (bool v) { if (v != Cfg.AutoHide) Sh.Dock.ToggleAutoHide(); }), true)));
+            StackPanel anim = new StackPanel { Orientation = Orientation.Horizontal }; string[] av = { "off", "fast", "normal", "slow" }; string[] an = { "Off", "Fast", "Normal", "Slow" };
+            for (int i = 0; i < av.Length; i++) { string v = av[i]; Border b = new Border { Padding = new Thickness(9, 4, 9, 4), Margin = new Thickness(3, 0, 0, 0), CornerRadius = new CornerRadius(7), Cursor = Cursors.Hand, Child = new TextBlock { Text = an[i], FontSize = 12, FontWeight = FontWeights.SemiBold } }; b.MouseLeftButtonUp += delegate { Cfg.Anim = v; Cfg.SaveConfig(); Cfg.ApplyAnim(); Sh.Dock.Refresh(false); Sync(); };
+                syncs.Add(delegate { bool on = Cfg.Anim == v; b.Background = on ? accent : Brushes.Transparent; ((TextBlock)b.Child).Foreground = on ? Brushes.White : fg; }); anim.Children.Add(b); }
+            sp.Children.Add(Group(Row("Icon size", "", sizes, false), Row("Minimize animation", "Genie into the Dock, also from the window's own button", anim, false), Row("Hide automatically", "Slides away when you are not using it  (Win+Alt+D)", Switch(delegate { return Cfg.AutoHide; }, delegate (bool v) { if (v != Cfg.AutoHide) Sh.Dock.ToggleAutoHide(); }), true)));
             sp.Children.Add(T("Tip: drag any file, folder, shortcut or link onto the Dock to pin it. Drag an icon out to remove it.", 12, dim, FontWeights.Normal)); ((TextBlock)sp.Children[sp.Children.Count - 1]).TextWrapping = TextWrapping.Wrap;
             return sp;
         }
@@ -2222,7 +2324,7 @@ namespace StruturaOS
 
     static class Program
     {
-        static DispatcherTimer debounce, trim; static N.WinEventProc keep;
+        static DispatcherTimer debounce, trim; static N.WinEventProc keep, minStart;
         public static void LogError(string m) { try { string f = System.IO.Path.Combine(Cfg.Dir, "error.log"); if (File.Exists(f) && new FileInfo(f).Length > 100000) File.Delete(f); File.AppendAllText(f, DateTime.Now + " " + m + "\r\n"); } catch { } }
         public static void TrimSoon() { if (trim != null && !trim.IsEnabled) trim.Start(); }
         static void Trim()
@@ -2269,7 +2371,7 @@ namespace StruturaOS
             DispatcherTimer upT = new DispatcherTimer { Interval = TimeSpan.FromSeconds(45) }; upT.Tick += delegate { upT.Stop(); if (Updater.DueToday()) Updater.Check(delegate { if (Updater.Available && AppWin.Cur != null) AppWin.Cur.Sync(); }); }; upT.Start();
             if (!args.Contains("--autostart") && !Sh.Snapshot) app.Dispatcher.BeginInvoke(new Action(delegate { AppWin.ShowIt(); }), DispatcherPriority.ApplicationIdle);
             app.DispatcherUnhandledException += delegate (object s, DispatcherUnhandledExceptionEventArgs e) { LogError(e.Exception.ToString()); e.Handled = true; };
-            AppDomain.CurrentDomain.ProcessExit += delegate { if (!Sh.Snapshot) Taskbar.Restore(); };
+            AppDomain.CurrentDomain.ProcessExit += delegate { if (!Sh.Snapshot) { Sh.UncalmAll(); Taskbar.Restore(); } };
 
             Sh.Bar = new Bar(); Sh.Dock = new Dock();
             Thread tw = new Thread(delegate () { while (turnOn.WaitOne()) app.Dispatcher.BeginInvoke(new Action(delegate { if (Sh.Disabled) Sh.SetEnabled(true); AppWin.ShowIt(); })); }); tw.IsBackground = true; tw.Start();
@@ -2287,6 +2389,9 @@ namespace StruturaOS
                 N.SetWinEventHook(0x16, 0x17, IntPtr.Zero, keep, 0, 0, 2);     // minimize start/end
                 N.SetWinEventHook(0x8001, 0x8003, IntPtr.Zero, keep, 0, 0, 2); // destroy / show / hide
                 N.SetWinEventHook(0x800C, 0x800C, IntPtr.Zero, keep, 0, 0, 2); // name change
+                N.SetWinEventHook(0xB, 0xB, IntPtr.Zero, keep, 0, 0, 2);       // move/resize end: the genie needs where windows are
+                minStart = delegate (IntPtr hk, uint ev, IntPtr hwnd, int obj, int child, uint th, uint tm) { if (hwnd != IntPtr.Zero && obj == 0 && child == 0) Sh.OnMinimizeStart(hwnd); };
+                N.SetWinEventHook(0x16, 0x16, IntPtr.Zero, minStart, 0, 0, 2); // minimize start: genie from the window's own button
             }
             DispatcherTimer t = new DispatcherTimer(); t.Interval = TimeSpan.FromMilliseconds(1500);
             t.Tick += delegate
@@ -2542,6 +2647,7 @@ namespace StruturaOS
     
         /// <summary>Stats of the last finished animation (frames, avg build ms, avg/max frame interval ms).</summary>
         public static string LastStats = "";
+        public static double Speed = 1.0;
     
         // ---------- public API ----------
     
@@ -2581,29 +2687,7 @@ namespace StruturaOS
                 BitmapSource part = full;
                 if (cx != 0 || cy != 0 || cw != fullW || ch != fullH)
                     part = new CroppedBitmap(full, new Int32Rect(cx, cy, cw, ch));
-                if (cw > MaxSnapWidth)
-                {
-                    double k = (double)MaxSnapWidth / cw;
-                    part = new TransformedBitmap(part, new ScaleTransform(k, k));
-                }
-                int w = part.PixelWidth, h = part.PixelHeight;
-                int st = w * 4;
-                byte[] buf = new byte[st * h];
-                part.CopyPixels(buf, st, 0);
-                int lit = 0, probes = 0; for (int i = 0; i < buf.Length; i += 4 * 97) { probes++; if (buf[i] > 8 || buf[i + 1] > 8 || buf[i + 2] > 8) lit++; }
-                if (probes > 0 && lit * 50 < probes) return null; // nothing came back (GPU-drawn window): let Windows animate it
-                for (int i = 3; i < buf.Length; i += 4) buf[i] = 255;
-                double rad = 8.0 * w / Math.Max(1, cw) * (fr.Right - fr.Left > 0 ? 1 : 1); int ri = (int)Math.Ceiling(rad);
-                for (int yy = 0; yy < ri && yy < h; yy++) for (int xx = 0; xx < ri && xx < w; xx++)
-                {
-                    double dx = rad - xx - 0.5, dy = rad - yy - 0.5; double dd = Math.Sqrt(dx * dx + dy * dy) - rad; if (dd <= -1) continue;
-                    byte a = (byte)(dd >= 0 ? 0 : (int)(255 * -dd));
-                    int[] ys = { yy, h - 1 - yy }, xs = { xx, w - 1 - xx };
-                    foreach (int y2 in ys) foreach (int x2 in xs) { int o = y2 * st + x2 * 4; buf[o] = (byte)(buf[o] * a / 255); buf[o + 1] = (byte)(buf[o + 1] * a / 255); buf[o + 2] = (byte)(buf[o + 2] * a / 255); buf[o + 3] = a; }
-                }
-                BitmapSource result = BitmapSource.Create(w, h, 96, 96, PixelFormats.Pbgra32, null, buf, st);
-                result.Freeze();
-                return result;
+                return Post(part, cw, true);
             }
             catch { return null; }
             finally
@@ -2615,6 +2699,84 @@ namespace StruturaOS
             }
         }
     
+        /// <summary>Common post-processing: downscale to MaxSnapWidth, optional black check, opaque alpha, Win11 rounded corners.
+        /// cw = original (pre-scale) width of part. Returns a frozen Pbgra32 bitmap, or null if rejectBlack and the image is empty.</summary>
+        static BitmapSource Post(BitmapSource part, int cw, bool rejectBlack)
+        {
+            if (cw > MaxSnapWidth)
+            {
+                double k = (double)MaxSnapWidth / cw;
+                part = new TransformedBitmap(part, new ScaleTransform(k, k));
+            }
+            int w = part.PixelWidth, h = part.PixelHeight;
+            int st = w * 4;
+            byte[] buf = new byte[st * h];
+            part.CopyPixels(buf, st, 0);
+            int lit = 0, probes = 0; for (int i = 0; i < buf.Length; i += 4 * 97) { probes++; if (buf[i] > 8 || buf[i + 1] > 8 || buf[i + 2] > 8) lit++; }
+            if (rejectBlack && probes > 0 && lit * 50 < probes) return null; // nothing came back (GPU-drawn window): let Windows animate it
+            for (int i = 3; i < buf.Length; i += 4) buf[i] = 255;
+            double rad = 8.0 * w / Math.Max(1, cw); int ri = (int)Math.Ceiling(rad);
+            for (int yy = 0; yy < ri && yy < h; yy++) for (int xx = 0; xx < ri && xx < w; xx++)
+            {
+                double dx = rad - xx - 0.5, dy = rad - yy - 0.5; double dd = Math.Sqrt(dx * dx + dy * dy) - rad; if (dd <= -1) continue;
+                byte a = (byte)(dd >= 0 ? 0 : (int)(255 * -dd));
+                int[] ys = { yy, h - 1 - yy }, xs = { xx, w - 1 - xx };
+                foreach (int y2 in ys) foreach (int x2 in xs) { int o = y2 * st + x2 * 4; buf[o] = (byte)(buf[o] * a / 255); buf[o + 1] = (byte)(buf[o + 1] * a / 255); buf[o + 2] = (byte)(buf[o + 2] * a / 255); buf[o + 3] = a; }
+            }
+            BitmapSource result = BitmapSource.Create(w, h, 96, 96, PixelFormats.Pbgra32, null, buf, st);
+            result.Freeze();
+            return result;
+        }
+
+        /// <summary>Copy of what is currently on screen inside framePx (physical pixels, virtual-screen coordinates).
+        /// Null on any failure or if the clipped area is smaller than 40x40.</summary>
+        public static BitmapSource CaptureScreen(Rect framePx)
+        {
+            IntPtr screenDc = IntPtr.Zero, memDc = IntPtr.Zero, dib = IntPtr.Zero, oldObj = IntPtr.Zero;
+            try
+            {
+                if (double.IsNaN(framePx.X) || double.IsNaN(framePx.Y) || double.IsNaN(framePx.Width) || double.IsNaN(framePx.Height)
+                    || double.IsInfinity(framePx.Width) || double.IsInfinity(framePx.Height)) return null;
+                int vx = GetSystemMetrics(76), vy = GetSystemMetrics(77), vw = GetSystemMetrics(78), vh = GetSystemMetrics(79);
+                if (vw <= 0 || vh <= 0) return null;
+                int x0 = (int)Math.Round(framePx.Left), y0 = (int)Math.Round(framePx.Top);
+                int x1 = (int)Math.Round(framePx.Right), y1 = (int)Math.Round(framePx.Bottom);
+                if (x0 < vx) x0 = vx;
+                if (y0 < vy) y0 = vy;
+                if (x1 > vx + vw) x1 = vx + vw;
+                if (y1 > vy + vh) y1 = vy + vh;
+                int w = x1 - x0, h = y1 - y0;
+                if (w < 40 || h < 40 || w > 16000 || h > 16000) return null;
+
+                screenDc = GetDC(IntPtr.Zero);
+                if (screenDc == IntPtr.Zero) return null;
+                memDc = CreateCompatibleDC(screenDc);
+                if (memDc == IntPtr.Zero) return null;
+                BITMAPINFO bmi = new BITMAPINFO();
+                bmi.biSize = 40; bmi.biWidth = w; bmi.biHeight = -h; // top-down
+                bmi.biPlanes = 1; bmi.biBitCount = 32; bmi.biCompression = 0;
+                IntPtr bits;
+                dib = CreateDIBSection(screenDc, ref bmi, 0, out bits, IntPtr.Zero, 0);
+                if (dib == IntPtr.Zero || bits == IntPtr.Zero) return null;
+                oldObj = SelectObject(memDc, dib);
+
+                if (!BitBlt(memDc, 0, 0, w, h, screenDc, x0, y0, 0x00CC0020)) return null; // SRCCOPY
+                GdiFlush();
+
+                int stride = w * 4;
+                BitmapSource part = BitmapSource.Create(w, h, 96, 96, PixelFormats.Bgr32, null, bits, stride * h, stride);
+                return Post(part, w, false);
+            }
+            catch { return null; }
+            finally
+            {
+                if (memDc != IntPtr.Zero && oldObj != IntPtr.Zero) SelectObject(memDc, oldObj);
+                if (dib != IntPtr.Zero) DeleteObject(dib);
+                if (memDc != IntPtr.Zero) DeleteDC(memDc);
+                if (screenDc != IntPtr.Zero) ReleaseDC(IntPtr.Zero, screenDc);
+            }
+        }
+
         public static void Play(BitmapSource snap, Rect windowPx, Rect slotPx, bool restore, Action done)
         {
             Play(snap, windowPx, slotPx, restore, null, done);
@@ -2673,7 +2835,7 @@ namespace StruturaOS
             public GenieRun(BitmapSource snap, Rect w, Rect s, bool restore, Action firstFrame, Action done)
             {
                 this.snap = snap; W = w; S = s; this.restore = restore; this.firstFrame = firstFrame; this.done = done;
-                duration = restore ? RestoreSeconds : MinimizeSeconds;
+                duration = (restore ? RestoreSeconds : MinimizeSeconds) * Speed;
                 int ph = snap.PixelHeight;
                 n = Math.Max(1, Math.Min(MaxStrips, ph));
                 strips = new CroppedBitmap[n];
@@ -2944,6 +3106,7 @@ namespace StruturaOS
         [DllImport("gdi32.dll")] static extern bool DeleteObject(IntPtr o);
         [DllImport("gdi32.dll")] static extern bool DeleteDC(IntPtr dc);
         [DllImport("gdi32.dll")] static extern bool GdiFlush();
+        [DllImport("gdi32.dll")] static extern bool BitBlt(IntPtr dst, int x, int y, int w, int h, IntPtr src, int sx, int sy, uint rop);
         [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int attr, out RECT r, int size);
     }
 }

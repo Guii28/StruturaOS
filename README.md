@@ -72,7 +72,7 @@ How it stays small: the Dock is one transparent window with pre-rendered icon bi
 
 - **Top bar:** logo menu, active app menu (Hide / Zoom / Close / Quit), window list, battery, clock, running/background apps panel.
 - **Control panel:** brightness, volume, Wi-Fi, Bluetooth, dark/light, night light, screenshot, lock.
-- **Dock:** one transparent window with wallpaper-vibrancy glass, smooth spring magnification, macOS-style genie minimize and restore when you click an icon, unread badges from Windows (WhatsApp, Telegram, Outlook...), window previews on hover, running indicators, pin anything (apps, files, folders, links), drag to reorder or remove, drop files on an icon to open them, drop on Trash to recycle, middle-click to launch/close, auto-hide, 5 sizes.
+- **Dock:** one transparent window with wallpaper-vibrancy glass, smooth spring magnification, macOS-style genie minimize and restore (from a Dock icon or from the window's own minimize button; speed Off/Fast/Normal/Slow in Settings > Dock), unread badges from Windows (WhatsApp, Telegram, Outlook...), window previews on hover, running indicators, pin anything (apps, files, folders, links), drag to reorder or remove, drop files on an icon to open them, drop on Trash to recycle, middle-click to launch/close, auto-hide, 5 sizes.
 - **Spotlight:** `Alt+Space` or the magnifier icon for apps, quick maths and web search.
 - **Status face:** notifications and approval state for Claude Code or any program.
 - **App window:** sidebar settings app (shows in Task Manager), on/off switch, start with Windows.
