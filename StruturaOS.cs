@@ -830,22 +830,35 @@ namespace StruturaOS
         static void NoTransitions(IntPtr h, bool off) { int v = off ? 1 : 0; try { N.DwmSetWindowAttribute(h, 3, ref v, 4); } catch { } }
         // Windows starts its own minimize animation before anyone hears of the minimize, so for the window's own minimize button
         // to play the genie, the system animation is kept off in advance for the Dock's windows (as Muelle does).
-        static HashSet<IntPtr> calmed = new HashSet<IntPtr>();
+        static HashSet<IntPtr> calmed = new HashSet<IntPtr>(); static Dictionary<IntPtr, DateTime> seenAt = new Dictionary<IntPtr, DateTime>(); static DispatcherTimer calmLater;
         static Dictionary<IntPtr, KeyValuePair<Rect, Rect>> lastRect = new Dictionary<IntPtr, KeyValuePair<Rect, Rect>>(); // window rect, visible frame
         static void AfterGenie(IntPtr h) { if (!GenieOn || Disabled) NoTransitions(h, false); }
         public static void CalmWindows(List<Entry> list)
         {
             if (!GenieOn || Disabled || Snapshot) { UncalmAll(); return; }
-            HashSet<IntPtr> now = new HashSet<IntPtr>();
+            HashSet<IntPtr> now = new HashSet<IntPtr>(); DateTime t0 = DateTime.UtcNow; bool later = false;
             foreach (Entry e in list) foreach (WinInfo w in e.Wins)
             {
-                now.Add(w.H); NoTransitions(w.H, true); calmed.Add(w.H); // re-asserted every time: some apps reset it
-                if (N.IsIconic(w.H) || !N.IsWindowVisible(w.H)) continue;
+                now.Add(w.H);
+                // Only a window on screen needs the system animation off (for the genie on its minimize button). A minimized
+                // one gets it back, so it still animates when it comes back by Alt+Tab or any other way; it is turned off
+                // again a moment after the window is back, once that animation has played.
+                if (N.IsIconic(w.H) || !N.IsWindowVisible(w.H))
+                {
+                    seenAt.Remove(w.H);
+                    if (!genieBusy && calmed.Remove(w.H)) NoTransitions(w.H, false);
+                    continue;
+                }
+                DateTime since; if (!seenAt.TryGetValue(w.H, out since)) { since = t0; seenAt[w.H] = t0; }
+                if ((t0 - since).TotalMilliseconds >= 600) { NoTransitions(w.H, true); calmed.Add(w.H); } // re-asserted every time: some apps reset it
+                else later = true;
                 N.RECT r, f; if (!N.GetWindowRect(w.H, out r)) continue; if (DwmGetWindowAttribute(w.H, 9, out f, 16) != 0) f = r;
                 lastRect[w.H] = new KeyValuePair<Rect, Rect>(new Rect(new Point(r.L, r.T), new Point(r.R, r.B)), new Rect(new Point(f.L, f.T), new Point(f.R, f.B)));
             }
             foreach (IntPtr h in calmed.Where(delegate (IntPtr x) { return !now.Contains(x); }).ToList()) { if (N.IsWindow(h)) NoTransitions(h, false); calmed.Remove(h); }
             foreach (IntPtr h in lastRect.Keys.Where(delegate (IntPtr x) { return !now.Contains(x); }).ToList()) lastRect.Remove(h);
+            foreach (IntPtr h in seenAt.Keys.Where(delegate (IntPtr x) { return !now.Contains(x); }).ToList()) seenAt.Remove(h);
+            if (later) { if (calmLater == null) { calmLater = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(700) }; calmLater.Tick += delegate { calmLater.Stop(); if (Dock != null) Dock.Refresh(false); }; } if (!calmLater.IsEnabled) calmLater.Start(); }
             Arm();
         }
         public static void UncalmAll() { HideStandIn(); foreach (IntPtr h in calmed) if (N.IsWindow(h)) NoTransitions(h, false); calmed.Clear(); }
@@ -2042,7 +2055,7 @@ namespace StruturaOS
     // ------------------------------------------------------------------ updates straight from GitHub releases
     static class Updater
     {
-        public const string Ver = "0.5.1"; const string Repo = "Guii28/StruturaOS";
+        public const string Ver = "0.5.2"; const string Repo = "Guii28/StruturaOS";
         public static string Latest = "", Url = "", Sha = "", Msg = ""; public static bool Available, Busy;
         static string Stamp { get { return System.IO.Path.Combine(Cfg.Dir, "update-check.txt"); } }
         public static bool DueToday() { try { return !File.Exists(Stamp) || (DateTime.Now - File.GetLastWriteTime(Stamp)).TotalHours > 24; } catch { return true; } }
